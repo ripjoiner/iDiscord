@@ -1,41 +1,40 @@
-// Loader: follows Discord updates by installing the shim into newer app-<version> folders.
+// Loader: follows Discord updates by installing the app.asar shim into newer app-<version> folders.
 const assert = require("assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { isShimAsar } = require("../src/loader/asar.js");
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "idiscord-follow-"));
 process.env.APPDATA = path.join(tmp, "appdata");
 const root = path.join(tmp, "DiscordCanary");
 const mk = (dir, files) => { for (const [f, c] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(root, dir, f)), { recursive: true }); fs.writeFileSync(path.join(root, dir, f), c); } };
-mk("app-1.0.1394/resources", { "app.asar": "x", "app/.idiscord": "", "app/index.js": "//running" });  // current, ours
-mk("app-1.0.1395/resources", { "app.asar": "x" });                                                    // Discord's update
-mk("app-1.0.1396/resources", { "app.asar": "x", "app/index.js": "//vencord" });                       // another mod
-mk("app-1.0.1397/resources", { "bootstrap/manifest.json": "{}" });                                    // still installing
-mk("app-1.0.1390/resources", { "app.asar": "x" });                                                    // older
+mk("app-1.0.1394/resources", { "app.asar": "running", "_app.asar": "orig" });                  // current
+mk("app-1.0.1395/resources", { "app.asar": "DISCORD-1395" });                                   // Discord's update
+mk("app-1.0.1396/resources", { "app.asar": "DISCORD-1396", "app/index.js": "//other mod" });    // another mod
+mk("app-1.0.1397/resources", { "bootstrap/manifest.json": "{}" });                              // still installing
+mk("app-1.0.1390/resources", { "app.asar": "old" });                                            // older
 Object.defineProperty(process, "resourcesPath", { value: path.join(root, "app-1.0.1394", "resources"), configurable: true });
 
 const quitHandlers = [];
-const electron = require("electron");
-electron.app.on = (ev, fn) => { if (ev === "will-quit") quitHandlers.push(fn); };
+require("electron").app.on = (ev, fn) => { if (ev === "will-quit") quitHandlers.push(fn); };
 require("../src/loader/loader.js");
 
-const shim = path.join(root, "app-1.0.1395", "resources", "app", "index.js");
-assert.ok(fs.existsSync(shim), "installed into the newer version");
-assert.ok(fs.existsSync(path.join(root, "app-1.0.1395", "resources", "app", ".idiscord")), "marked as ours");
-const src = fs.readFileSync(shim, "utf8");
-assert.ok(src.includes(JSON.stringify(path.resolve(__dirname, "../src/loader/loader.js"))), "points at this loader");
-assert.ok(src.includes('fs.existsSync(moved) ? moved : path.join(__dirname, "..", "app.asar")'), "loads app.asar without moving it");
-assert.strictEqual(fs.readFileSync(path.join(root, "app-1.0.1396/resources/app/index.js"), "utf8"), "//vencord", "another mod's folder untouched");
-assert.ok(!fs.existsSync(path.join(root, "app-1.0.1397/resources/app")), "half-installed version skipped");
-assert.ok(!fs.existsSync(path.join(root, "app-1.0.1390/resources/app")), "older versions left alone");
-assert.strictEqual(fs.readFileSync(path.join(root, "app-1.0.1394/resources/app/index.js"), "utf8"), "//running", "current version untouched");
+const r = v => path.join(root, v, "resources");
+assert.strictEqual(fs.readFileSync(path.join(r("app-1.0.1395"), "_app.asar"), "utf8"), "DISCORD-1395", "Discord's app kept as _app.asar");
+const shim = fs.readFileSync(path.join(r("app-1.0.1395"), "app.asar"));
+assert.ok(isShimAsar(shim), "app.asar is now iDiscord's shim");
+assert.ok(shim.toString("utf8").includes(JSON.stringify(path.resolve(__dirname, "../src/loader/loader.js"))), "points at this loader");
+assert.strictEqual(fs.readFileSync(path.join(r("app-1.0.1396"), "app.asar"), "utf8"), "DISCORD-1396", "another mod's install untouched");
+assert.ok(!fs.existsSync(path.join(r("app-1.0.1397"), "app.asar")), "half-installed version skipped");
+assert.strictEqual(fs.readFileSync(path.join(r("app-1.0.1390"), "app.asar"), "utf8"), "old", "older versions left alone");
+
+// Running it again changes nothing (already installed).
+quitHandlers[0]();
+assert.strictEqual(fs.readFileSync(path.join(r("app-1.0.1395"), "_app.asar"), "utf8"), "DISCORD-1395", "not installed twice");
 
 // A version that finishes installing while Discord runs is picked up at quit.
-fs.writeFileSync(path.join(root, "app-1.0.1397/resources/app.asar"), "x");
-assert.strictEqual(quitHandlers.length, 1);
+fs.writeFileSync(path.join(r("app-1.0.1397"), "app.asar"), "DISCORD-1397");
 quitHandlers[0]();
-assert.ok(fs.existsSync(path.join(root, "app-1.0.1397/resources/app/index.js")), "picked up at quit");
-
-// The generated shim actually starts Discord's app from app.asar.
-console.log("follow updates (new versions, other mods, half-installed, at quit): OK");
+assert.ok(isShimAsar(fs.readFileSync(path.join(r("app-1.0.1397"), "app.asar"))), "picked up at quit");
+console.log("follow updates (app.asar shim, other mods, half-installed, at quit, idempotent): OK");

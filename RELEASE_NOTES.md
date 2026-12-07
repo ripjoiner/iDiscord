@@ -1,2 +1,3 @@
-- **Survives Discord updates:** when Discord installs an update, iDiscord now installs itself into the new version automatically, so it no longer disappears after Discord restarts.
-- **Updates are more reliable:** if GitHub's API is busy or limits requests, iDiscord checks GitHub's website instead.
+- **Works with Discord's newest builds:** recent Discord versions only load `app.asar`, which broke installing. iDiscord now keeps Discord's original as `_app.asar` and installs a small `app.asar` of its own, the same approach other client mods use.
+- **Survives Discord updates:** when Discord installs an update, iDiscord installs itself into the new version automatically.
+- **Installer:** Repair upgrades older iDiscord installs to the new method, and Uninstall restores Discord exactly.

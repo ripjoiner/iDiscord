@@ -1,6 +1,6 @@
 {
   "name": "idiscord",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "description": "iDiscord: a Discord client mod with macOS-style Liquid Glass themes (Windows).",
   "scripts": {
