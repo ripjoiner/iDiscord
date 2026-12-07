@@ -75,6 +75,22 @@ function loadPreload() {
     assert.strictEqual((await n.checkUpdate()).available, false, "now up to date");
     await assert.rejects(n.installUpdate(), /latest version/);
 
+    // GitHub's API refusing (rate limit): the website's latest-release redirect is used instead.
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "0.1.0" }));
+    const apiUrl = "https://api.github.com/repos/ripjoiner/iDiscord/releases/latest";
+    const savedApi = served[apiUrl];
+    delete served[apiUrl];
+    const plainFetch = global.fetch;
+    global.fetch = async (url, opts) => url === "https://github.com/ripjoiner/iDiscord/releases/latest"
+        ? { ok: false, status: 302, headers: { get: k => k === "location" ? "https://github.com/ripjoiner/iDiscord/releases/tag/v0.2.0" : null } }
+        : plainFetch(url, opts);
+    const viaSite = await n.checkUpdate();
+    assert.strictEqual(viaSite.latest, "0.2.0");
+    assert.strictEqual(viaSite.asset, "https://github.com/ripjoiner/iDiscord/releases/download/v0.2.0/idiscord-update.json");
+    assert.deepStrictEqual(await n.installUpdate(), { from: "0.1.0", to: "0.2.0" }, "installs without the API");
+    global.fetch = plainFetch;
+    served[apiUrl] = savedApi;
+
     // A bundle that tries to write outside the allowed files is refused, and nothing is written.
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "0.1.0" }));
     served["https://github.com/ripjoiner/iDiscord/releases/download/v0.2.0/idiscord-update.json"] = JSON.stringify({

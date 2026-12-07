@@ -50,6 +50,7 @@ const ALLOWED = [
     u => u.hostname === "api.github.com" && u.pathname.toLowerCase().startsWith("/repos/" + REPO.toLowerCase() + "/"),
     u => u.hostname === "raw.githubusercontent.com" && u.pathname.toLowerCase().startsWith("/" + REPO.toLowerCase() + "/"),
     u => u.hostname === "github.com" && u.pathname.toLowerCase().startsWith("/" + REPO.toLowerCase() + "/releases/download/"),
+    u => u.hostname === "github.com" && u.pathname.toLowerCase() === "/" + REPO.toLowerCase() + "/releases/latest",
     u => /(^|\.)githubusercontent\.com$/.test(u.hostname) && /release-assets|objects/.test(u.hostname + u.pathname),
     u => u.hostname === "translate.googleapis.com" && u.pathname === "/translate_a/single"
 ];
@@ -74,9 +75,28 @@ async function fetchText(url, options) {
 
 // ---- Updates ---------------------------------------------------------------------------------
 // Releases on GitHub carry an "idiscord-update.json" asset: { version, files: { "src/...": text } }.
+// The website's "latest release" address redirects to the newest tag. Used when GitHub's API
+// says no (it limits how often one internet address may ask without logging in).
+async function latestTagFromWebsite() {
+    const url = "https://github.com/" + REPO + "/releases/latest";
+    const u = new URL(url);
+    if (!ALLOWED.some(ok => ok(u))) throw new Error("iDiscord doesn't connect to " + u.hostname + ".");
+    const res = await fetch(url, { redirect: "manual", headers: { "User-Agent": "iDiscord" } });
+    const to = res.headers.get("location") || "";
+    const m = /\/releases\/tag\/([^/?#]+)/.exec(to);
+    if (!m) throw new Error("Couldn't find the latest release on GitHub.");
+    return decodeURIComponent(m[1]);
+}
 async function checkUpdate() {
     const current = readVersion();
-    const release = JSON.parse(await fetchText("https://api.github.com/repos/" + REPO + "/releases/latest", { accept: "application/vnd.github+json" }));
+    let release = null;
+    try {
+        release = JSON.parse(await fetchText("https://api.github.com/repos/" + REPO + "/releases/latest", { accept: "application/vnd.github+json" }));
+    } catch (err) {
+        const tag = await latestTagFromWebsite();
+        release = { tag_name: tag, body: "", html_url: "https://github.com/" + REPO + "/releases/tag/" + tag,
+            assets: [{ name: "idiscord-update.json", browser_download_url: "https://github.com/" + REPO + "/releases/download/" + tag + "/idiscord-update.json" }] };
+    }
     const latest = String(release.tag_name || "").replace(/^v/, "");
     const asset = (release.assets || []).find(a => a.name === "idiscord-update.json");
     return {
