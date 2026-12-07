@@ -1,0 +1,2446 @@
+// Runs inside Discord's page (main world), before Discord's own scripts.
+// Plain JavaScript (no JSX/build step): React elements are made with React.createElement.
+//
+// Two jobs:
+//   1. Hook Discord's webpack so the module that builds the settings sidebar calls US first.
+//   2. When it does, add our own section ("iDiscord Settings") with its own pages.
+
+(function () {
+    "use strict";
+
+    var NAME = "iDiscord";
+    if (window[NAME]) return; // already running
+
+    var SECTION_KEY = "idiscord_section";
+    var native = window.iDiscordNative; // bridge from preload.js (may be missing in odd windows)
+
+    var state = { patchedModules: 0, patchFailed: false, hookInstalled: false, layoutCalls: 0, errors: [] };
+
+    function log(message) {
+        try {
+            if (native && native.log) native.log(message);
+        } catch (_) {}
+    }
+
+    function fail(where, err) {
+        var text = where + ": " + (err && err.stack ? err.stack : err);
+        if (state.errors.length < 20) state.errors.push(text);
+        log(text);
+    }
+
+    // Logs a reason ONCE per tag, so a failure leaves a trace without flooding the log.
+    var diagSeen = {};
+    var diagCount = 0;
+    function diag(tag, text) {
+        if (diagSeen[tag] || diagCount >= 40) return;
+        diagSeen[tag] = true;
+        diagCount++;
+        log("diag " + tag + ": " + text);
+    }
+
+    // Every webpack instance we see being created (Discord now runs several).
+    var instances = [];
+    // The instance that owns Discord's settings module. Its React is the one that renders settings,
+    // so anything we hand to settings (elements, hooks) must come from this instance.
+    var settingsOwner = null;
+
+    // ---------------------------------------------------------------------------------------
+    // Crash capture: copy uncaught errors and React's error reports into our log file.
+    // Without this a settings crash leaves no trace in loader.log.
+    // ---------------------------------------------------------------------------------------
+    var captured = 0;
+    function capture(kind, text) {
+        if (captured >= 30) return;
+        captured++;
+        log("captured " + kind + ": " + text);
+    }
+    function describe(v) {
+        if (v && v.stack) return v.stack;
+        try { return typeof v === "string" ? v : JSON.stringify(v); } catch (_) { return String(v); }
+    }
+    try {
+        window.addEventListener("error", function (ev) {
+            capture("error", describe(ev && (ev.error || ev.message)));
+        });
+        window.addEventListener("unhandledrejection", function (ev) {
+            capture("rejection", describe(ev && ev.reason));
+        });
+        var origConsoleError = console.error;
+        console.error = function () {
+            try {
+                var parts = [];
+                for (var i = 0; i < arguments.length; i++) parts.push(describe(arguments[i]));
+                var line = parts.join(" ");
+                // React's crash reports and anything that names us; skip Discord's routine noise.
+                if (/react|minified|component stack|invalid hook|not valid as a react child|iDiscord/i.test(line)) {
+                    capture("console.error", line);
+                }
+            } catch (_) {}
+            return origConsoleError.apply(this, arguments);
+        };
+    } catch (_) {}
+
+    // ---------------------------------------------------------------------------------------
+    // Settings store (backed by settings.json through the preload bridge)
+    // ---------------------------------------------------------------------------------------
+    var DEFAULTS = {
+        enabled: true,
+        developerMode: false,
+        theme: "liquid-glass", // file name in src/themes without .css, or "none"
+        wallpaper: "dusk",
+        refraction: true,
+        reduceTransparency: false,
+        // Performance (see "Performance" below)
+        perfMode: "auto",            // auto | quality | balanced | light
+        pauseInBackground: true,     // stop animations while Discord isn't the active window
+        reduceMotion: false,
+        lighterChat: false,          // skip drawing messages that are scrolled out of view
+        gpuRasterization: false,     // main process, needs a restart
+        highPriority: false          // main process, needs a restart
+    };
+    var cache = null;
+
+    var store = {
+        all: function () {
+            if (!cache) {
+                var saved = {};
+                try {
+                    saved = (native && native.getSettings && native.getSettings()) || {};
+                } catch (e) {
+                    fail("getSettings", e);
+                }
+                cache = Object.assign({}, DEFAULTS, saved);
+            }
+            return cache;
+        },
+        set: function (key, value) {
+            var next = Object.assign({}, store.all());
+            next[key] = value;
+            cache = next;
+            try {
+                if (native && native.setSettings) native.setSettings(next);
+            } catch (e) {
+                fail("setSettings", e);
+            }
+            applyAppearance();
+            if (key === "enabled" && typeof syncPlugins === "function") syncPlugins();
+        }
+    };
+
+    // ---------------------------------------------------------------------------------------
+    // Appearance: theme CSS, wallpaper, glass options
+    // ---------------------------------------------------------------------------------------
+    var STYLE_ID = "idiscord-theme";
+    var FILTERS_ID = "idiscord-filters";
+
+    var WALLPAPERS = [
+        { id: "dusk", name: "Dusk", preview: "radial-gradient(120% 90% at 12% 8%, #3a2a6b, transparent 55%), radial-gradient(90% 80% at 92% 20%, #6b2f4f, transparent 52%), radial-gradient(110% 90% at 70% 100%, #1d3b6b, transparent 60%), #0e0f16" },
+        { id: "lagoon", name: "Lagoon", preview: "radial-gradient(120% 90% at 10% 10%, #0f4c5c, transparent 55%), radial-gradient(90% 80% at 95% 15%, #1b3f7a, transparent 55%), radial-gradient(110% 90% at 60% 105%, #0d5e57, transparent 60%), #0a1116" },
+        { id: "graphite", name: "Graphite", preview: "radial-gradient(120% 90% at 15% 0%, #2c2f38, transparent 60%), radial-gradient(100% 90% at 100% 100%, #23252c, transparent 60%), #121317" },
+        { id: "none", name: "Solid", preview: "#111218" }
+    ];
+
+    var themeList = null;
+    function getThemes(fresh) {
+        if (!themeList || fresh) {
+            try {
+                themeList = (native && native.getThemes && native.getThemes()) || [];
+            } catch (e) {
+                fail("getThemes", e);
+                themeList = [];
+            }
+        }
+        return themeList;
+    }
+
+    function onDomReady(fn) {
+        if (typeof document === "undefined") return;
+        if (document.head && document.body) return fn();
+        document.addEventListener("DOMContentLoaded", fn, { once: true });
+    }
+
+    // Discord keeps adding stylesheets as chunks load. Keep ours last so equal-specificity rules win.
+    var headObserver = null;
+    function keepStyleLast(style) {
+        if (headObserver || typeof MutationObserver !== "function") return;
+        headObserver = new MutationObserver(function () {
+            if (style.isConnected && style.parentNode.lastElementChild !== style) style.parentNode.appendChild(style);
+        });
+        headObserver.observe(document.head, { childList: true });
+    }
+
+    // SVG filter used by the theme's refraction rule: backdrop-filter: url(#idiscord-refract).
+    // Low-frequency noise displaces the backdrop a little, which reads as glass bending light.
+    function ensureFilters() {
+        if (document.getElementById(FILTERS_ID) || !document.body) return;
+        var NS = "http://www.w3.org/2000/svg";
+        function el(tag, attrs) {
+            var node = document.createElementNS(NS, tag);
+            for (var k in attrs) node.setAttribute(k, attrs[k]);
+            return node;
+        }
+        var svg = el("svg", { id: FILTERS_ID, width: "0", height: "0", "aria-hidden": "true", style: "position:absolute;width:0;height:0;pointer-events:none" });
+        var filter = el("filter", { id: "idiscord-refract", x: "0", y: "0", width: "100%", height: "100%", "color-interpolation-filters": "sRGB" });
+        filter.appendChild(el("feTurbulence", { type: "fractalNoise", baseFrequency: "0.006 0.009", numOctaves: "2", seed: "4", result: "noise" }));
+        filter.appendChild(el("feGaussianBlur", { "in": "noise", stdDeviation: "3", result: "soft" }));
+        filter.appendChild(el("feDisplacementMap", { "in": "SourceGraphic", in2: "soft", scale: "22", xChannelSelector: "R", yChannelSelector: "G" }));
+        svg.appendChild(filter);
+        document.body.appendChild(svg);
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Performance
+    // ---------------------------------------------------------------------------------------
+    // Levels: quality (all glass effects), balanced (blur only on small floating surfaces),
+    // light (no blur, solid surfaces). "auto" picks from the hardware, then checks real smoothness
+    // a little after startup and steps down if Discord isn't keeping up.
+    var autoLevel = null, autoReason = "";
+    function hardwareLevel() {
+        var cores = (typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 8;
+        var mem = (typeof navigator !== "undefined" && navigator.deviceMemory) || 8;
+        if (cores <= 2 || mem <= 2) return ["light", cores + " CPU threads, " + mem + " GB memory"];
+        if (cores <= 4 || mem <= 4) return ["balanced", cores + " CPU threads, " + mem + " GB memory"];
+        return ["quality", cores + " CPU threads, " + mem + " GB memory"];
+    }
+    function perfLevel() {
+        var mode = store.all().perfMode || "auto";
+        if (mode !== "auto") return mode;
+        if (!autoLevel) { var hw = hardwareLevel(); autoLevel = hw[0]; autoReason = "Picked from your hardware (" + hw[1] + ")."; }
+        return autoLevel;
+    }
+
+    // Counts frames for ms milliseconds: { fps, slowFrames } (slow = over 50 ms, a visible hitch).
+    function sampleFrames(ms, done) {
+        if (typeof requestAnimationFrame !== "function" || typeof performance === "undefined") return done(null);
+        var start = performance.now(), last = start, frames = 0, slow = 0;
+        function tick(now) {
+            frames++;
+            if (now - last > 50) slow++;
+            last = now;
+            if (now - start < ms) requestAnimationFrame(tick);
+            else done({ fps: Math.round(frames * 1000 / (now - start)), slowFrames: slow });
+        }
+        requestAnimationFrame(tick);
+    }
+
+    var perfChecked = false;
+    function checkSmoothness() {
+        if (perfChecked || typeof document === "undefined" || document.hidden) return;
+        perfChecked = true;
+        sampleFrames(3000, function (r) {
+            if (!r) return;
+            log("performance: " + r.fps + " fps, " + r.slowFrames + " hitches in 3 s at level " + perfLevel());
+            if ((store.all().perfMode || "auto") !== "auto") return;
+            var next = null;
+            if (r.fps < 25 && autoLevel !== "light") next = "light";
+            else if (r.fps < 45 && autoLevel === "quality") next = "balanced";
+            if (next) {
+                autoLevel = next;
+                autoReason = "Stepped down after measuring " + r.fps + " frames per second.";
+                log("performance: auto level now " + next);
+                applyAppearance();
+            }
+        });
+    }
+
+    var perfListeners = false;
+    function setBackground() {
+        var root = document.documentElement;
+        if (!root) return;
+        var away = store.all().pauseInBackground && (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus()));
+        if (away) root.setAttribute("data-idiscord-bg", "paused"); else root.removeAttribute("data-idiscord-bg");
+    }
+    function applyPerformance(s) {
+        var root = document.documentElement;
+        root.setAttribute("data-idiscord-perf", perfLevel());
+        if (s.reduceMotion) { root.setAttribute("data-idiscord-motion", "reduced"); root.classList && root.classList.add("reduce-motion"); }
+        else if (root.getAttribute && root.getAttribute("data-idiscord-motion")) { root.removeAttribute("data-idiscord-motion"); root.classList && root.classList.remove("reduce-motion"); }
+        if (s.lighterChat) root.setAttribute("data-idiscord-lighter-chat", "on"); else root.removeAttribute("data-idiscord-lighter-chat");
+        if (!perfListeners && typeof window !== "undefined" && window.addEventListener) {
+            perfListeners = true;
+            window.addEventListener("blur", setBackground);
+            window.addEventListener("focus", setBackground);
+            document.addEventListener("visibilitychange", setBackground);
+            if (typeof setTimeout === "function") {
+                var t = setTimeout(checkSmoothness, 20000);
+                if (t && t.unref) t.unref();
+            }
+        }
+        setBackground();
+    }
+
+    function applyAppearance() {
+        try {
+            if (typeof document === "undefined") return;
+            var root = document.documentElement;
+            if (!root || !document.head) return;
+            var s = store.all();
+            applyPerformance(s);
+            var level = perfLevel();
+            var theme = null;
+            if (s.enabled && s.theme && s.theme !== "none") {
+                var list = getThemes();
+                for (var i = 0; i < list.length; i++) if (list[i].id === s.theme) theme = list[i];
+                if (!theme) diag("themeMissing", "theme '" + s.theme + "' not found in the themes folder");
+            }
+
+            var style = document.getElementById(STYLE_ID);
+            if (!theme) {
+                if (style) style.remove();
+                root.removeAttribute("data-idiscord-theme");
+                root.removeAttribute("data-idiscord-wallpaper");
+                root.removeAttribute("data-idiscord-refraction");
+                root.removeAttribute("data-idiscord-transparency");
+                return;
+            }
+
+            root.setAttribute("data-idiscord-theme", theme.id);
+            root.setAttribute("data-idiscord-wallpaper", s.wallpaper || "dusk");
+            // Lighter performance levels turn the costliest glass effects off on their own.
+            var refraction = !!s.refraction && level === "quality";
+            root.setAttribute("data-idiscord-refraction", refraction ? "on" : "off");
+            root.setAttribute("data-idiscord-transparency", s.reduceTransparency || level === "light" ? "reduced" : "full");
+
+            if (!style) {
+                style = document.createElement("style");
+                style.id = STYLE_ID;
+            }
+            if (style.textContent !== theme.css) style.textContent = theme.css;
+            if (style.parentNode !== document.head || document.head.lastElementChild !== style) document.head.appendChild(style);
+            keepStyleLast(style);
+            if (refraction) ensureFilters();
+            diag("theme", "applied theme '" + theme.id + "', wallpaper=" + (s.wallpaper || "dusk") + ", refraction=" + !!s.refraction);
+        } catch (e) {
+            fail("applyAppearance", e);
+        }
+    }
+
+    function reloadThemes() {
+        getThemes(true);
+        applyAppearance();
+        return themeList.length;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Finding things inside Discord's webpack
+    // ---------------------------------------------------------------------------------------
+    var wreq = null;
+
+    function getWreq() {
+        if (wreq) return wreq;
+        var chunks = window.webpackChunkdiscord_app;
+        if (!chunks || typeof chunks.push !== "function") return null;
+        try {
+            // A fake chunk whose "runtime" callback receives webpack's require function.
+            chunks.push([[Symbol(NAME)], {}, function (r) { wreq = r; }]);
+        } catch (e) {
+            fail("getWreq", e);
+        }
+        return wreq;
+    }
+
+    function moduleCaches() {
+        var caches = [];
+        // Settings owner first, so we pick ITS React and layout types over other instances' copies.
+        if (settingsOwner && settingsOwner.c) caches.push(settingsOwner.c);
+        for (var i = 0; i < instances.length; i++) {
+            if (instances[i].c && caches.indexOf(instances[i].c) === -1) caches.push(instances[i].c);
+        }
+        var r = getWreq(); // fallback: ask the chunk array
+        if (r && r.c && caches.indexOf(r.c) === -1) caches.push(r.c);
+        return caches;
+    }
+
+    // Discord has many "lazy" proxy modules that return a function for ANY property you ask for.
+    // They pass naive checks like `typeof e.createElement === "function"`, so predicates must check
+    // real values (strings, numbers), not just "is a function".
+    //
+    // nested: also look one level into an ES module's named exports (webpack mangles them to
+    // short names like `e.Z`), which is where enums such as the layout types live.
+    function findExports(predicate, nested) {
+        var caches = moduleCaches();
+        for (var k = 0; k < caches.length; k++) {
+            var cache = caches[k];
+            for (var id in cache) {
+                try {
+                    var mod = cache[id];
+                    var e = mod && mod.exports;
+                    if (!e) continue;
+                    if (predicate(e)) return e;
+                    if (e.default && predicate(e.default)) return e.default;
+                    if (nested && typeof e === "object") {
+                        for (var key in e) {
+                            try {
+                                var v = e[key];
+                                if (v && typeof v === "object" && predicate(v)) return v;
+                            } catch (_) {}
+                        }
+                    }
+                } catch (_) {
+                    // some modules throw when touched; skip them
+                }
+            }
+        }
+        return null;
+    }
+
+    // Real React has a version string like "19.2.3" and a Component class marked isReactComponent.
+    // Lazy proxies fail both checks (their .version is a function).
+    function isReact(e) {
+        return typeof e.version === "string" && /^\d+\./.test(e.version) &&
+            typeof e.createElement === "function" && typeof e.useState === "function" &&
+            typeof e.Component === "function" && !!e.Component.prototype &&
+            typeof e.Component.prototype.isReactComponent === "object";
+    }
+
+    // Every distinct React copy across all instances, for the log.
+    function reactCandidates() {
+        var found = [];
+        var caches = moduleCaches();
+        for (var k = 0; k < caches.length; k++) {
+            for (var id in caches[k]) {
+                try {
+                    var e = caches[k][id] && caches[k][id].exports;
+                    if (!e) continue;
+                    var r = isReact(e) ? e : (e.default && isReact(e.default) ? e.default : null);
+                    if (r && found.indexOf(r) === -1) found.push(r);
+                } catch (_) {}
+            }
+        }
+        return found;
+    }
+
+    var React = null;
+    var reactTries = 0;
+    function getReact() {
+        if (!React && reactTries < 5) {
+            reactTries++;
+            React = findExports(isReact);
+            if (React) {
+                var all = reactCandidates();
+                diag("reactPick", "React copies found = " + all.length + " (versions " +
+                    JSON.stringify(all.map(function (r) { return r.version; })) + "), using " + React.version +
+                    ", from settings owner = " + !!(settingsOwner && settingsOwner.c && findIn(settingsOwner.c, React)));
+            }
+        }
+        return React;
+    }
+
+    function findIn(cache, value) {
+        for (var id in cache) {
+            try {
+                var e = cache[id] && cache[id].exports;
+                if (e === value || (e && e.default === value)) return true;
+            } catch (_) {}
+        }
+        return false;
+    }
+
+    // Numbers Discord uses for layout node types. Looked up live when possible; these are the fallback.
+    var LayoutTypes = { SECTION: 1, SIDEBAR_ITEM: 2, PANEL: 3, CATEGORY: 5, CUSTOM: 19 };
+    var layoutTypesResolved = false;
+    var layoutTypeTries = 0;
+    function resolveLayoutTypes() {
+        if (layoutTypesResolved || layoutTypeTries >= 3) return;
+        layoutTypeTries++;
+        var found = findExports(function (e) {
+            return typeof e === "object" &&
+                typeof e.SECTION === "number" && typeof e.SIDEBAR_ITEM === "number" &&
+                typeof e.PANEL === "number" && typeof e.CATEGORY === "number" && typeof e.CUSTOM === "number";
+        }, true);
+        if (found) {
+            LayoutTypes = found;
+            layoutTypesResolved = true;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Diagnostics: what's inside Discord right now, written to the log on request (About page).
+    // Used to point plugins at the right places after Discord changes something.
+    // ---------------------------------------------------------------------------------------
+    function writeDiagnostics() {
+        try {
+            var caches = moduleCaches();
+            var stores = {};
+            caches.forEach(function (cache) {
+                for (var id in cache) {
+                    try {
+                        var e = cache[id] && cache[id].exports;
+                        if (!e || typeof e !== "object") continue;
+                        var cands = [e];
+                        for (var k in e) { try { if (e[k] && typeof e[k] === "object") cands.push(e[k]); } catch (_) {} }
+                        cands.forEach(function (c) {
+                            if (typeof c.getName !== "function" || typeof c.addChangeListener !== "function") return;
+                            var name = c.getName();
+                            if (typeof name !== "string" || stores[name]) return;
+                            var methods = [];
+                            var proto = Object.getPrototypeOf(c);
+                            Object.getOwnPropertyNames(proto || {}).forEach(function (m) {
+                                if (m !== "constructor") { try { if (typeof proto[m] === "function") methods.push(m); } catch (_) {} }
+                            });
+                            stores[name] = methods;
+                        });
+                    } catch (_) {}
+                }
+            });
+            var names = Object.keys(stores).sort();
+            log("diagnostics: build " + ((window.GLOBAL_ENV && window.GLOBAL_ENV.BUILD_NUMBER) || "?") + ", " + names.length + " stores");
+            var chunk = [];
+            names.forEach(function (n) {
+                chunk.push(n);
+                if (chunk.join(",").length > 1500) { log("diagnostics stores: " + chunk.join(",")); chunk = []; }
+            });
+            if (chunk.length) log("diagnostics stores: " + chunk.join(","));
+            // Full method lists for the stores plugins touch.
+            names.filter(function (n) { return /Collectible|Premium|Entitlement|Sku|Profile|User(Store|Settings)|Badge|Purchase|Subscription|Effect|Decoration/i.test(n); })
+                .forEach(function (n) { log("diagnostics store " + n + ": " + stores[n].join(",")); });
+
+            // Where the code mentions things plugins care about (first few modules each, short excerpts).
+            var keywords = ["avatar_decoration", "COLLECTIBLES", "profile_effect", "isPremium", "premiumType", "/users/@me/profile"];
+            var seenIds = {};
+            instances.forEach(function (inst) {
+                var m = inst.m;
+                if (!m) return;
+                Object.keys(m).forEach(function (id) {
+                    if (seenIds[id]) return;
+                    seenIds[id] = true;
+                    var src;
+                    try { src = Function.prototype.toString.call(m[id]); } catch (_) { return; }
+                    keywords.forEach(function (kw) {
+                        var at = src.indexOf(kw);
+                        if (at === -1) return;
+                        var key = "kw:" + kw;
+                        seenIds[key] = (seenIds[key] || 0) + 1;
+                        if (seenIds[key] > 6) return;
+                        log("diagnostics code [" + kw + "] module " + id + ": " + src.slice(Math.max(0, at - 300), at + 500));
+                    });
+                });
+            });
+            // What's on screen: class names (without their hashes) and backgrounds under a few points,
+            // so theme selectors can target the real elements.
+            var snapshot = function (when) {
+                var w = window.innerWidth, hgt = window.innerHeight;
+                var nm = function (el) {
+                    var c = typeof el.className === "string" ? el.className : "";
+                    var parts = c.split(" ").filter(function (x) { return /_[\w-]{6}$/.test(x); }).map(function (x) { return x.replace(/_[\w-]{6}$/, ""); });
+                    return parts.join(".") || el.tagName.toLowerCase() + (el.id ? "#" + el.id : "");
+                };
+                [["center", 0.5, 0.45], ["left-list", 0.12, 0.55], ["bottom-left", 0.1, 0.93], ["top-right", 0.85, 0.25], ["right-middle", 0.85, 0.6], ["top-bar", 0.5, 0.02]].forEach(function (pt) {
+                    var chain = document.elementsFromPoint(Math.round(w * pt[1]), Math.round(hgt * pt[2])).slice(0, 18).map(function (el) {
+                        var cs = getComputedStyle(el);
+                        var bg = cs.backgroundColor !== "rgba(0, 0, 0, 0)" ? "[" + cs.backgroundColor + "]" : "";
+                        var img = cs.backgroundImage !== "none" ? "{img}" : "";
+                        var bf = cs.backdropFilter && cs.backdropFilter !== "none" ? "{blur}" : "";
+                        return nm(el) + bg + img + bf;
+                    });
+                    log("diagnostics dom " + when + " " + pt[0] + " (" + w + "x" + hgt + "): " + chain.join(" > "));
+                });
+            };
+            if (typeof document !== "undefined" && document.elementsFromPoint) {
+                snapshot("now");
+                // A second look a few seconds later, so closing settings first captures the main window.
+                setTimeout(function () { try { snapshot("later"); } catch (_) {} }, 3000);
+            }
+            return "Written to the log: " + names.length + " stores.";
+        } catch (e) {
+            fail("writeDiagnostics", e);
+            return "Something went wrong; the error is in the log.";
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Shared UI pieces (need Discord's React, so built on first use)
+    // ---------------------------------------------------------------------------------------
+    var uiCache = null;
+    function getUI() {
+        if (uiCache) return uiCache;
+        var R = getReact();
+        if (!R) return null;
+        var h = R.createElement;
+
+        // Error boundary: if one of our components throws while rendering, show a short note (or
+        // nothing, for small inline things) instead of letting the error crash Discord.
+        function Boundary(props) {
+            R.Component.call(this, props);
+            this.state = { error: null };
+        }
+        Boundary.prototype = Object.create(R.Component.prototype);
+        Boundary.prototype.constructor = Boundary;
+        Boundary.getDerivedStateFromError = function (error) { return { error: error }; };
+        Boundary.prototype.componentDidCatch = function (error, info) {
+            fail("render " + this.props.name, error);
+            if (info && info.componentStack) log("component stack (" + this.props.name + "):" + info.componentStack);
+        };
+        Boundary.prototype.render = function () {
+            if (this.state.error) {
+                return this.props.small ? null : h("div", { style: { color: C.muted, fontSize: 14, padding: "8px 0" } },
+                    NAME + " could not show this page. The error was written to the log file.");
+            }
+            return this.props.children;
+        };
+
+        function safe(name, Comp, small) {
+            function Safe(props) { return h(Boundary, { name: name, small: small }, h(Comp, props)); }
+            Safe.displayName = NAME + "Safe(" + name + ")";
+            return Safe;
+        }
+
+        uiCache = { R: R, h: h, Boundary: Boundary, safe: safe };
+        return uiCache;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Discord's data stores (Flux). Found by name, cached.
+    // ---------------------------------------------------------------------------------------
+    var storeCache = {};
+    var storeMiss = {}; // name -> time of last failed search; a full scan is expensive, so don't repeat it every render
+    function findStore(name) {
+        if (storeCache[name]) return storeCache[name];
+        if (storeMiss[name] && Date.now() - storeMiss[name] < 5000) return null;
+        var found = findExports(function (e) {
+            return typeof e === "object" && typeof e.getName === "function" &&
+                typeof e.addChangeListener === "function" && e.getName() === name;
+        }, true);
+        if (found) storeCache[name] = found;
+        else {
+            storeMiss[name] = Date.now();
+            diag("store:" + name, "store " + name + " not found (yet)");
+        }
+        return found;
+    }
+
+    // React hook: re-render when any of the stores change AND the value actually differs.
+    // Presence changes constantly; comparing the value keeps a big member list from re-rendering on every one.
+    function useStores(stores, getValue) {
+        var R = getReact();
+        var tick = R.useReducer(function (n) { return n + 1; }, 0);
+        var valueRef = R.useRef(undefined);
+        var getRef = R.useRef(getValue);
+        getRef.current = getValue;
+        var value = getValue();
+        valueRef.current = value;
+        R.useEffect(function () {
+            var list = stores.filter(Boolean);
+            function onChange() {
+                var next;
+                try { next = getRef.current(); } catch (_) { return; }
+                if (!sameValue(next, valueRef.current)) tick[1]();
+            }
+            list.forEach(function (st) { st.addChangeListener(onChange); });
+            return function () { list.forEach(function (st) { st.removeChangeListener(onChange); }); };
+        }, stores);
+        return value;
+    }
+
+    function sameValue(a, b) {
+        if (a === b) return true;
+        try { return JSON.stringify(a) === JSON.stringify(b); } catch (_) { return false; }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Tooltip: one shared floating label, positioned above the hovered element.
+    // Lives on <body>, so it is never clipped by Discord's scroll containers.
+    // ---------------------------------------------------------------------------------------
+    var tipEl = null;
+    function showTip(target, text) {
+        if (!document.body || !target || !target.getBoundingClientRect) return;
+        if (!tipEl) {
+            tipEl = document.createElement("div");
+            tipEl.className = "idiscord-tooltip";
+            tipEl.setAttribute("role", "tooltip");
+            document.body.appendChild(tipEl);
+        }
+        tipEl.textContent = text;
+        var r = target.getBoundingClientRect();
+        tipEl.style.left = Math.round(r.left + r.width / 2) + "px";
+        tipEl.style.top = Math.round(r.top - 6) + "px";
+        tipEl.setAttribute("data-visible", "true");
+    }
+    function hideTip() {
+        if (tipEl) tipEl.removeAttribute("data-visible");
+    }
+
+    var coreCss = [
+        ".idiscord-tooltip{position:fixed;z-index:10000;transform:translate(-50%,-100%);pointer-events:none;",
+        "padding:5px 9px;border-radius:9px;font:500 12px/1.3 var(--font-primary,sans-serif);white-space:nowrap;",
+        "color:var(--header-primary,#f2f3f5);background:rgba(28,30,38,.82);-webkit-backdrop-filter:blur(16px) saturate(170%);",
+        "backdrop-filter:blur(16px) saturate(170%);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 1px rgba(255,255,255,.07),0 6px 18px rgba(0,0,0,.35);",
+        "opacity:0;transition:opacity .12s}",
+        ".idiscord-tooltip[data-visible=true]{opacity:1}",
+        ".idiscord-decorations{display:inline-flex;align-items:center;gap:3px}",
+        ".idiscord-decorations:not(:empty){margin-left:4px}",
+        ".idiscord-message-decorations{display:inline-flex;align-items:center;gap:3px;vertical-align:top;position:relative;top:.1rem;height:calc(1rem + 4px)}",
+        ".idiscord-message-decorations:not(:empty){margin-left:4px}",
+
+        /* switch */
+        ".idc-switch{position:relative;flex-shrink:0;width:38px;height:22px;border-radius:11px;cursor:pointer;background:var(--idc-off,rgba(120,120,128,.36));",
+        "box-shadow:inset 0 0 0 .5px rgba(0,0,0,.12);transition:background .18s}",
+        ".idc-switch[data-on=true]{background:var(--ig-accent,var(--idc-on,#0a84ff))}",
+        ".idc-switch:focus-visible{outline:2px solid var(--idc-accent,#0a84ff);outline-offset:2px}",
+        ".idc-switch-knob{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;",
+        "box-shadow:0 1px 2px rgba(0,0,0,.25),0 0 0 .5px rgba(0,0,0,.06);transition:transform .18s cubic-bezier(.3,.7,.4,1)}",
+        ".idc-switch[data-on=true] .idc-switch-knob{transform:translateX(16px)}",
+
+        /* performance */
+        "html[data-idiscord-bg=paused] *,html[data-idiscord-bg=paused] *::before,html[data-idiscord-bg=paused] *::after{animation-play-state:paused!important}",
+        "html[data-idiscord-motion=reduced] *,html[data-idiscord-motion=reduced] *::before,html[data-idiscord-motion=reduced] *::after{",
+        "animation-duration:.01ms!important;animation-iteration-count:1!important;animation-delay:0s!important;transition-duration:.01ms!important;transition-delay:0s!important;scroll-behavior:auto!important}",
+        "html[data-idiscord-lighter-chat=on] li[id^=chat-messages-]{content-visibility:auto;contain-intrinsic-size:auto 64px}",
+        "html[data-idiscord-lighter-chat=on] [class*=membersWrap_] [class*=member_]{contain:layout style}",
+        ".idc-meter{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:8px}",
+        ".idc-stat{padding:12px 14px;border-radius:12px;background:var(--ig-fill,rgba(255,255,255,.04));box-shadow:inset 0 0 0 1px var(--ig-hairline,rgba(255,255,255,.07))}",
+        ".idc-stat-value{font-size:20px;font-weight:600;color:var(--header-primary,#f2f3f5);font-variant-numeric:tabular-nums}",
+        ".idc-stat-label{font-size:12px;color:var(--text-muted,#949ba4);margin-top:2px}",
+        ".idc-segment{display:inline-flex;padding:2px;border-radius:9px;background:var(--ig-fill,rgba(255,255,255,.05));box-shadow:inset 0 0 0 1px var(--ig-hairline,rgba(255,255,255,.07))}",
+        ".idc-segment button{height:26px;padding:0 12px;border:0;border-radius:7px;background:none;cursor:pointer;font:inherit;font-size:13px;color:var(--interactive-normal,#b5bac1)}",
+        ".idc-segment button[aria-pressed=true]{background:var(--ig-selected,rgba(255,255,255,.12));color:var(--header-primary,#f2f3f5);box-shadow:0 1px 2px rgba(0,0,0,.2)}",
+
+        /* toasts */
+        ".idiscord-toasts{position:fixed;z-index:10001;top:44px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}",
+        ".idiscord-toast{max-width:min(420px,80vw);padding:9px 14px;border-radius:14px;font:13px/1.4 var(--font-primary,sans-serif);color:var(--text-default,#dbdee1);",
+        "background:var(--ig-menu,rgba(38,39,46,.9));-webkit-backdrop-filter:blur(30px) saturate(180%);backdrop-filter:blur(30px) saturate(180%);",
+        "box-shadow:inset 0 0 0 1px rgba(255,255,255,.08),0 10px 30px rgba(0,0,0,.35);animation:idc-pop .18s cubic-bezier(.3,.7,.4,1);transition:opacity .2s,transform .2s}",
+        ".idiscord-toast[data-leaving=true]{opacity:0;transform:translateY(-6px)}",
+        ".idiscord-toast-title{font-weight:600;color:var(--header-primary,#f2f3f5);margin-bottom:1px}",
+        ".idiscord-toast-body{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}",
+        /* setting inputs */
+        ".idc-input{width:220px;max-width:100%;height:30px;padding:0 10px;border:0;outline:0;border-radius:7px;font:inherit;font-size:13px;color:var(--header-primary,#f2f3f5);",
+        "background:var(--ig-fill,rgba(0,0,0,.22));box-shadow:inset 0 0 0 1px var(--ig-hairline,rgba(255,255,255,.07))}",
+        ".idc-input:focus{box-shadow:inset 0 0 0 1px var(--ig-hairline,rgba(255,255,255,.07)),0 0 0 2px var(--ig-accent,#0a84ff)}",
+        "textarea.idc-input{width:100%;height:auto;min-height:96px;padding:8px 10px;resize:vertical;font-family:var(--font-code,monospace);line-height:1.45}",
+        "select.idc-input{width:auto;cursor:pointer}",
+        ".idc-row-stack{flex-direction:column;align-items:stretch}",
+        ".idc-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}",
+        ".idc-chip{height:28px;padding:0 12px;border:0;border-radius:14px;cursor:pointer;font:inherit;font-size:13px;color:var(--interactive-normal,#b5bac1);",
+        "background:var(--ig-fill,rgba(255,255,255,.05));box-shadow:inset 0 0 0 1px var(--ig-hairline,rgba(255,255,255,.07));transition:background .12s,color .12s}",
+        ".idc-chip:hover{color:var(--interactive-hover,#f2f3f5)}",
+        ".idc-chip[aria-pressed=true]{background:var(--ig-accent,#0a84ff);color:#fff;box-shadow:none}",
+        ".idc-count{color:var(--text-muted,#949ba4);font-weight:400}",
+        ".idc-log{display:flex;flex-direction:column;gap:8px}",
+        ".idc-log-item{padding:10px 12px;border-radius:10px;background:var(--ig-fill,rgba(255,255,255,.04));box-shadow:inset 0 0 0 1px var(--ig-hairline,rgba(255,255,255,.07))}",
+        ".idc-log-meta{font-size:12px;color:var(--text-muted,#949ba4);margin-bottom:3px}",
+        ".idc-log-text{font-size:14px;color:var(--text-default,#dbdee1);white-space:pre-wrap;word-break:break-word}",
+
+        /* grouped lists, as in macOS System Settings */
+        ".idc-heading{color:var(--text-muted,#949ba4);font-size:13px;font-weight:600;margin:24px 0 8px 4px}",
+        ".idc-heading:first-child{margin-top:4px}",
+        ".idc-group{border-radius:12px;overflow:hidden;background:var(--ig-fill,rgba(255,255,255,.04));box-shadow:inset 0 0 0 1px var(--ig-hairline,rgba(255,255,255,.07))}",
+        ".idc-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid var(--ig-hairline,rgba(255,255,255,.08))}",
+        ".idc-group>.idc-row{padding:12px 14px;border-bottom:0}",
+        ".idc-group>.idc-row+.idc-row{border-top:1px solid var(--ig-hairline,rgba(255,255,255,.07))}",
+        ".idc-row-title{color:var(--header-primary,#f2f3f5);font-size:15px;font-weight:500}",
+        ".idc-row-desc{color:var(--text-muted,#949ba4);font-size:13px;line-height:1.4;margin-top:2px}",
+        ".idc-row[role=radio]{cursor:pointer;transition:background .12s}",
+        ".idc-row[role=radio]:hover{background:var(--ig-hover,rgba(255,255,255,.04))}",
+        ".idc-row[role=radio]:focus-visible{outline:2px solid var(--ig-accent,#0a84ff);outline-offset:-2px}",
+        ".idc-check{flex-shrink:0;color:var(--ig-accent,#0a84ff)}",
+        ".idc-note{color:var(--text-muted,#949ba4);font-size:13px;line-height:1.45;margin:8px 4px 0}",
+
+        /* plugins page */
+        ".idc-plugins{color:var(--text-default,#dbdee1);font-size:14px}",
+        ".idc-label{color:var(--text-muted,#949ba4);font-size:13px;font-weight:600;margin:0 0 8px 4px}",
+        ".idc-intro{padding:14px 16px;margin-bottom:20px;border-radius:12px;line-height:1.45;color:var(--text-default,#dbdee1);",
+        "background:rgba(255,255,255,.04);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07)}",
+        ".idc-filters{display:flex;gap:10px;margin-bottom:20px}",
+        ".idc-search{flex:1;min-width:0;height:38px;padding:0 12px;border:0;outline:0;border-radius:10px;font:inherit;",
+        "color:var(--header-primary,#f2f3f5);background:var(--ig-fill,rgba(0,0,0,.22));box-shadow:inset 0 0 0 1px var(--ig-hairline,rgba(255,255,255,.07));transition:box-shadow .15s}",
+        ".idc-search::placeholder{color:var(--text-muted,#949ba4)}",
+        ".idc-search:focus{box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),0 0 0 2px var(--idc-accent,#0a84ff)}",
+        ".idc-select{position:relative;width:150px;flex-shrink:0}",
+        ".idc-select-button{width:100%;height:38px;padding:0 10px 0 12px;display:flex;align-items:center;justify-content:space-between;cursor:pointer;",
+        "border:0;border-radius:10px;font:inherit;color:var(--header-primary,#f2f3f5);background:var(--ig-fill,rgba(0,0,0,.22));box-shadow:inset 0 0 0 1px var(--ig-hairline,rgba(255,255,255,.07))}",
+        ".idc-select-menu{position:absolute;z-index:20;top:calc(100% + 6px);left:0;right:0;padding:5px;border-radius:12px;",
+        "background:rgba(30,32,41,.92);-webkit-backdrop-filter:blur(20px) saturate(170%);backdrop-filter:blur(20px) saturate(170%);",
+        "box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 1px rgba(255,255,255,.07),0 12px 28px rgba(0,0,0,.4)}",
+        ".idc-select-option{padding:8px 10px;border-radius:8px;cursor:pointer;color:var(--interactive-normal,#b5bac1)}",
+        ".idc-select-option:hover{background:rgba(255,255,255,.08);color:var(--interactive-hover,#dbdee1)}",
+        ".idc-select-option[aria-selected=true]{color:var(--header-primary,#f2f3f5);font-weight:600}",
+        ".idc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}",
+        ".idc-card{display:flex;flex-direction:column;gap:6px;min-width:0;padding:12px 12px 14px 14px;border-radius:12px;",
+        "background:rgba(255,255,255,.04);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);transition:background .15s,box-shadow .15s}",
+        ".idc-card:hover{background:rgba(255,255,255,.065)}",
+        ".idc-card[data-on=true]{box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}",
+        ".idc-card-top{display:flex;align-items:center;gap:8px}",
+        ".idc-card-name{flex:1;min-width:0;font-size:15px;font-weight:600;color:var(--header-primary,#f2f3f5);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+        ".idc-card-desc{font-size:13px;line-height:1.4;color:var(--text-muted,#949ba4);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}",
+        ".idc-icon-button{width:30px;height:30px;flex-shrink:0;display:grid;place-items:center;padding:0;border:0;border-radius:8px;cursor:pointer;",
+        "background:none;color:var(--interactive-normal,#b5bac1);transition:background .15s,color .15s}",
+        ".idc-icon-button:hover{background:rgba(255,255,255,.08);color:var(--interactive-hover,#f2f3f5)}",
+        ".idc-icon-button:focus-visible{outline:2px solid var(--idc-accent,#0a84ff)}",
+        ".idc-status{font-size:12px;line-height:1.4;color:var(--text-muted,#949ba4)}",
+        ".idc-status[data-tone=warning]{color:var(--text-feedback-warning,#f0b232)}",
+        ".idc-status[data-tone=accent]{color:var(--idc-accent,#0a84ff)}",
+        ".idc-empty{padding:24px 0;text-align:center;color:var(--text-muted,#949ba4)}",
+
+        /* plugin settings window */
+        ".idc-backdrop{position:fixed;inset:0;z-index:2000;pointer-events:auto;display:grid;place-items:center;background:rgba(0,0,0,.55);animation:idc-fade .14s ease-out}",
+        ".idc-modal{pointer-events:auto;width:min(480px,calc(100vw - 48px));max-height:calc(100vh - 96px);display:flex;flex-direction:column;border-radius:18px;overflow:hidden;",
+        "color:var(--text-default,#dbdee1);background:rgba(30,32,41,.94);-webkit-backdrop-filter:blur(28px) saturate(170%);backdrop-filter:blur(28px) saturate(170%);",
+        "box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 1px rgba(255,255,255,.07),0 24px 60px rgba(0,0,0,.5);animation:idc-pop .16s cubic-bezier(.3,.7,.4,1)}",
+        ".idc-modal-wide{width:min(820px,calc(100vw - 48px))}",
+        ".idc-modal-custom{width:min(600px,calc(100vw - 48px));max-height:calc(100vh - 64px)}",
+        ".idc-modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 20px 12px}",
+        ".idc-modal-title{font-size:20px;font-weight:700;color:var(--header-primary,#f2f3f5)}",
+        ".idc-modal-desc{margin-top:4px;font-size:14px;line-height:1.45;color:var(--text-muted,#949ba4)}",
+        ".idc-modal>.idc-status{padding:0 20px 8px}",
+        ".idc-modal-body{padding:8px 20px 4px;overflow:auto}",
+        ".idc-modal-body>div:last-child{border-bottom:0!important}",
+        ".idc-hint{padding:4px 0 12px;font-size:13px;color:var(--text-muted,#949ba4)}",
+        ".idc-modal-foot{display:flex;justify-content:flex-end;padding:12px 20px 16px;border-top:1px solid rgba(255,255,255,.06)}",
+        ".idc-button{height:34px;padding:0 18px;border:0;border-radius:10px;cursor:pointer;font:inherit;font-weight:600;color:#fff;background:var(--idc-accent,#0a84ff);transition:filter .15s}",
+        ".idc-button:hover{filter:brightness(1.1)}",
+        "@keyframes idc-fade{from{opacity:0}}",
+        "@keyframes idc-pop{from{opacity:0;transform:scale(.97)}}",
+        "@media (prefers-reduced-motion: reduce){.idc-backdrop,.idc-modal{animation:none}.idc-switch,.idc-switch-knob{transition:none}}"
+    ].join("");
+
+    // Small helper for plugin CSS: one <style> per id, replaced on each call, removed with null.
+    function setStyle(id, css) {
+        if (typeof document === "undefined") return;
+        var elId = "idiscord-style-" + id;
+        var el = document.getElementById(elId);
+        if (css == null) { if (el) el.remove(); return; }
+        if (!document.head) { onDomReady(function () { setStyle(id, css); }); return; }
+        if (!el) {
+            el = document.createElement("style");
+            el.id = elId;
+            document.head.appendChild(el);
+        }
+        if (el.textContent !== css) el.textContent = css;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // APIs that plugins draw into. Each is one small patch into Discord, applied always;
+    // when no plugin uses it, it renders nothing.
+    // ---------------------------------------------------------------------------------------
+    function decoratorRegistry(name, wrapperClass) {
+        var items = {};
+        function render(props, type) {
+            var keys = Object.keys(items);
+            if (!keys.length) return null;
+            var ui = getUI();
+            if (!ui) return null;
+            var children = [];
+            for (var i = 0; i < keys.length; i++) {
+                var item = items[keys[i]];
+                if (item.onlyIn && item.onlyIn !== type) continue;
+                children.push(ui.h(ui.Boundary, { key: keys[i], name: name + ":" + keys[i], small: true },
+                    ui.h(item.render, Object.assign({}, props, { type: type }))));
+            }
+            return children.length ? ui.h("span", { className: wrapperClass }, children) : null;
+        }
+        return {
+            add: function (id, renderFn, onlyIn) { items[id] = { render: renderFn, onlyIn: onlyIn }; },
+            remove: function (id) { delete items[id]; },
+            render: render
+        };
+    }
+
+    // ---- Discord's event bus (Flux dispatcher): every live update (new message, deletion, friend
+    // removed, voice join...) passes through it. Plugins listen here instead of patching code.
+    var fluxListeners = {};   // type -> [fn]
+    var fluxBefore = [];      // [{ id, fn(action) }], run before Discord handles an action
+    var dispatcher = null, fluxWaiting = false;
+    function getDispatcher() {
+        if (dispatcher) return dispatcher;
+        try {
+            dispatcher = findExports(function (e) {
+                // Discord's dispatcher: dispatch + subscribe/unsubscribe, plus its subscription table or
+                // isDispatching. (Not "register": recent builds don't have it.)
+                return e && typeof e.dispatch === "function" && typeof e.subscribe === "function" &&
+                    typeof e.unsubscribe === "function" &&
+                    (typeof e.isDispatching === "function" || (e._subscriptions && typeof e._subscriptions === "object"));
+            }, true) || null;
+        } catch (_) { dispatcher = null; }
+        if (dispatcher && !dispatcher.__idiscordWrapped) {
+            var orig = dispatcher.dispatch;
+            dispatcher.dispatch = function (action) {
+                if (action && fluxBefore.length) {
+                    for (var i = 0; i < fluxBefore.length; i++) {
+                        try { fluxBefore[i].fn(action); } catch (e) { diag("flux:" + fluxBefore[i].id, "flux hook " + fluxBefore[i].id + " failed: " + (e && e.message)); }
+                    }
+                }
+                // A plugin asked to hold this action back (after every hook has seen it): Discord's
+                // stores ignore an unknown type, so nothing changes.
+                if (action && action.idiscordHold) action.type = "IDISCORD_HELD_" + action.type;
+                return orig.apply(this, arguments);
+            };
+            dispatcher.__idiscordWrapped = true;
+            Object.keys(fluxListeners).forEach(function (type) {
+                fluxListeners[type].forEach(function (fn) { dispatcher.subscribe(type, fn); });
+            });
+            log("flux dispatcher found");
+        }
+        return dispatcher;
+    }
+    function whenDispatcher() {
+        if (getDispatcher() || fluxWaiting) return;
+        fluxWaiting = true;
+        var tries = 0;
+        var timer = setInterval(function () {
+            if (getDispatcher()) { clearInterval(timer); fluxWaiting = false; return; }
+            if (++tries > 90) {
+                clearInterval(timer); fluxWaiting = false;
+                log("flux dispatcher NOT found after 90 s; plugins that listen to live events won't work");
+            }
+        }, 1000);
+    }
+
+    // ---- Toasts: small glass notifications at the top of the window.
+    var toastBox = null;
+    function toast(text, options) {
+        if (typeof document === "undefined" || !document.body) return;
+        options = options || {};
+        if (!toastBox || !toastBox.isConnected) {
+            toastBox = document.createElement("div");
+            toastBox.className = "idiscord-toasts";
+            toastBox.setAttribute("role", "status");
+            toastBox.setAttribute("aria-live", "polite");
+            document.body.appendChild(toastBox);
+        }
+        var el = document.createElement("div");
+        el.className = "idiscord-toast";
+        if (options.title) {
+            var t = document.createElement("div");
+            t.className = "idiscord-toast-title";
+            t.textContent = options.title;
+            el.appendChild(t);
+        }
+        var b = document.createElement("div");
+        b.className = "idiscord-toast-body";
+        b.textContent = String(text);
+        el.appendChild(b);
+        toastBox.appendChild(el);
+        while (toastBox.children.length > 3) toastBox.firstChild.remove();
+        setTimeout(function () { el.setAttribute("data-leaving", "true"); setTimeout(function () { el.remove(); }, 200); }, options.duration || 4500);
+    }
+
+    var api = {
+        // Discord's live events. on(type, fn) runs after Discord handles the action; before(id, fn)
+        // runs first, while stores still hold the old state (e.g. a message that is about to be deleted).
+        flux: {
+            on: function (type, fn) {
+                (fluxListeners[type] = fluxListeners[type] || []).push(fn);
+                var d = getDispatcher();
+                if (d) d.subscribe(type, fn); else whenDispatcher();
+            },
+            off: function (type, fn) {
+                fluxListeners[type] = (fluxListeners[type] || []).filter(function (f) { return f !== fn; });
+                var d = getDispatcher();
+                if (d) { try { d.unsubscribe(type, fn); } catch (_) {} }
+            },
+            before: function (id, fn) {
+                fluxBefore = fluxBefore.filter(function (r) { return r.id !== id; }).concat([{ id: id, fn: fn }]);
+                if (!getDispatcher()) whenDispatcher();
+            },
+            removeBefore: function (id) { fluxBefore = fluxBefore.filter(function (r) { return r.id !== id; }); },
+            // Send an action through Discord's bus (e.g. to finally apply a held deletion).
+            dispatch: function (action) { var d = getDispatcher(); if (d) return d.dispatch(action); },
+            ready: function () { return !!getDispatcher(); }
+        },
+        toast: toast,
+        // Next to names in the server member list and the DM list. props: { user, type: "guild" | "dm", ... }
+        memberList: decoratorRegistry("memberList", "idiscord-decorations"),
+        // Next to the author name on messages. props: { message, author, channel, ... }
+        messages: decoratorRegistry("messages", "idiscord-message-decorations"),
+        // Block or rewrite outgoing API requests (see "Network rules" above).
+        network: {
+            // options.anyHost: also see requests to other hosts (req.discord is false, no path/body).
+            add: function (id, fn, options) { netRules = netRules.filter(function (r) { return r.id !== id; }); netRules.push({ id: id, fn: fn, anyHost: !!(options && options.anyHost) }); },
+            remove: function (id) { netRules = netRules.filter(function (r) { return r.id !== id; }); }
+        },
+        // Extra profile badges. Providers get the profile ({ userId, guildId }) and return badge objects:
+        //   { id, description, iconSrc, link?,                 shown on the profile
+        //     name?, detail?, infoLabel?, obtainedAt? }         shown in Discord's badge browser
+        // iconSrc should be a data: URL (see ctx.fetchImage).
+        badges: (function () {
+            var providers = {};
+            var providerWhere = {};
+            var directory = {}; // directory id -> Discord "directory badge" object, for the badge browser
+
+            // where: "profile" = the badge row on profiles, "directory" = Discord's badge browser.
+            // A provider added with { where: "directory" } only shows in the browser (for plugins that
+            // already put their badges on the profile some other way).
+            function list(profile, where) {
+                var out = [];
+                if (!profile) return out;
+                Object.keys(providers).forEach(function (id) {
+                    var only = providerWhere[id];
+                    if (only && only !== (where || "profile")) return;
+                    try {
+                        var got = providers[id](profile);
+                        if (Array.isArray(got)) out = out.concat(got.filter(Boolean));
+                    } catch (e) {
+                        diag("badges:" + id, "badge provider " + id + " failed: " + (e && e.message));
+                    }
+                });
+                return out;
+            }
+
+            // The badge browser (click the pencil on your profile) doesn't use the profile's list;
+            // it looks badges up in Discord's badge directory, in this shape.
+            function toDirectory(b) {
+                var id = String(b.id);
+                return directory[id] = {
+                    badge_id: id,
+                    name: b.name || b.description || "",
+                    description: b.detail || b.description || b.name || "",
+                    info_label: b.infoLabel || NAME,
+                    rarity: b.rarity || 1, // 1 = common, which hides the rarity label
+                    simple_icon_url: b.iconSrc,
+                    complex_icon_static_url: b.largeIconSrc || b.iconSrc,
+                    obtained_at: b.obtainedAt,
+                    is_earnable: false,
+                    owned: true,
+                    hidden: false,
+                    tiers: []
+                };
+            }
+
+            function userIdOf(arg) {
+                if (arg && typeof arg === "object") return arg.userId || arg.id;
+                return arg;
+            }
+
+            return {
+                add: function (id, fn, options) { providers[id] = fn; providerWhere[id] = options && options.where; },
+                remove: function (id) { delete providers[id]; delete providerWhere[id]; },
+                list: function (profile) { return list(profile, "profile"); },
+                // Our badges for a user, as directory badges (badge browser list).
+                directoryFor: function (user) {
+                    var userId = userIdOf(user);
+                    if (!userId) return [];
+                    return list({ userId: String(userId), guildId: "" }, "directory").filter(function (b) { return b.iconSrc; }).map(toDirectory);
+                },
+                // Discord's directory store asks for a badge by id.
+                getDirectoryBadge: function (id) { return directory[id]; },
+                // Maps a profile badge id to its directory id when it's one of ours (else undefined).
+                directoryId: function (legacyId, user) {
+                    var userId = userIdOf(user);
+                    if (!userId) return undefined;
+                    var match = list({ userId: String(userId), guildId: "" }, "directory").filter(function (b) { return b.id === legacyId && b.iconSrc; })[0];
+                    return match ? toDirectory(match).badge_id : undefined;
+                }
+            };
+        })()
+    };
+
+    // ---------------------------------------------------------------------------------------
+    // Network rules: plugins can block or rewrite Discord's outgoing API requests.
+    // Hooked once, at startup (before Discord's own scripts), on both fetch and XMLHttpRequest.
+    // Discord's API paths are far more stable than its minified code, so rules here rarely break.
+    //
+    //   api.network.add(id, function (req) { ... })   req = { method, url, path, body }
+    //     path: API path without /api/vN, e.g. "/channels/123/messages"
+    //     body: parsed JSON body (or the JSON inside a multipart upload's payload_json), else undefined
+    //   (only Discord API requests, unless the rule is added with { anyHost: true })
+    //   return nothing to leave it, { block: true } to drop it (Discord sees a 204 success),
+    //   or { body: newBody } to send a changed body.
+    // ---------------------------------------------------------------------------------------
+    var netRules = [];
+
+    function baseHref() {
+        return typeof location !== "undefined" && location.href ? location.href : "https://discord.com/";
+    }
+
+    function apiPathOf(url) {
+        var u = String(url || "");
+        try { u = new URL(u, baseHref()).pathname; } catch (_) { u = u.replace(/[?#].*$/, ""); }
+        return u.replace(/^\/api(\/v\d+)?(?=\/)/, "");
+    }
+
+    function hostOf(url) {
+        try { return new URL(String(url || ""), baseHref()).hostname; } catch (_) { return ""; }
+    }
+
+    function isDiscordApi(url) {
+        var u = String(url || "");
+        if (/^\/api\//.test(u)) return true;
+        try {
+            var parsed = new URL(u, baseHref());
+            return /(^|\.)discord(app)?\.com$/.test(parsed.hostname) && /^\/api\//.test(parsed.pathname);
+        } catch (_) { return false; }
+    }
+
+    // Reads a request body as JSON: a JSON string, or FormData with a payload_json part.
+    function readBody(body) {
+        if (typeof body === "string") {
+            try { return { kind: "json", value: JSON.parse(body) }; } catch (_) { return null; }
+        }
+        if (typeof FormData !== "undefined" && body instanceof FormData) {
+            var pj = body.get("payload_json");
+            if (typeof pj === "string") { try { return { kind: "form", value: JSON.parse(pj) }; } catch (_) {} }
+        }
+        return null;
+    }
+
+    function writeBody(original, kind, value) {
+        if (kind === "json") return JSON.stringify(value);
+        var fd = new FormData();
+        original.forEach(function (v, k) { if (k !== "payload_json") fd.append(k, v); });
+        fd.append("payload_json", JSON.stringify(value));
+        return fd;
+    }
+
+    // Runs the rules. Returns null (send as is), { block: true } or { body } (the new raw body).
+    function runNetRules(method, url, rawBody) {
+        if (!netRules.length) return null;
+        var discord = isDiscordApi(url);
+        var rules = netRules.filter(function (r) { return discord || r.anyHost; });
+        if (!rules.length) return null;
+        var parsed = discord ? readBody(rawBody) : null;
+        var req = { method: String(method || "GET").toUpperCase(), url: String(url), host: hostOf(url), discord: discord,
+            path: discord ? apiPathOf(url) : null, body: parsed ? parsed.value : undefined };
+        var changed = false;
+        for (var i = 0; i < rules.length; i++) {
+            var out;
+            try { out = rules[i].fn(req); } catch (e) { diag("net:" + rules[i].id, "network rule " + rules[i].id + " failed: " + (e && e.message)); continue; }
+            if (!out) continue;
+            if (out.block) return { block: true, by: rules[i].id };
+            if (out.body !== undefined && parsed) { req.body = out.body; changed = true; }
+        }
+        return changed ? { body: writeBody(rawBody, parsed.kind, req.body) } : null;
+    }
+
+    function blockedXhr(xhr) {
+        // Act like the server said "204 No Content": Discord's code sees a normal success.
+        setTimeout(function () {
+            try {
+                Object.defineProperty(xhr, "readyState", { value: 4, configurable: true });
+                Object.defineProperty(xhr, "status", { value: 204, configurable: true });
+                Object.defineProperty(xhr, "statusText", { value: "No Content", configurable: true });
+                Object.defineProperty(xhr, "responseText", { value: "", configurable: true });
+                Object.defineProperty(xhr, "response", { value: "", configurable: true });
+                ["readystatechange", "load", "loadend"].forEach(function (type) { xhr.dispatchEvent(new Event(type)); });
+            } catch (e) { diag("net:xhr", "couldn't complete a blocked request: " + (e && e.message)); }
+        }, 0);
+    }
+
+    function installNetwork() {
+        if (typeof window === "undefined") return;
+        var XHR = window.XMLHttpRequest;
+        if (XHR && XHR.prototype && !XHR.prototype.__idiscordNet) {
+            var open = XHR.prototype.open, send = XHR.prototype.send;
+            XHR.prototype.open = function (method, url) {
+                this.__idiscordNet = { method: method, url: url };
+                return open.apply(this, arguments);
+            };
+            XHR.prototype.send = function (body) {
+                var r = this.__idiscordNet, res = null;
+                try { res = r ? runNetRules(r.method, r.url, body) : null; } catch (_) {}
+                if (res && res.block) { blockedXhr(this); return; }
+                if (res && res.body !== undefined) return send.call(this, res.body);
+                return send.apply(this, arguments);
+            };
+            Object.defineProperty(XHR.prototype, "__idiscordNet", { value: null, writable: true });
+        }
+        if (typeof window.fetch === "function" && !window.fetch.__idiscordNet) {
+            var origFetch = window.fetch;
+            var wrapped = function (input, init) {
+                var res = null;
+                try {
+                    var url = typeof input === "string" ? input : input && input.url;
+                    var method = (init && init.method) || (input && input.method) || "GET";
+                    res = runNetRules(method, url, init ? init.body : undefined);
+                } catch (_) {}
+                if (res && res.block) return Promise.resolve(new Response(null, { status: 204, statusText: "No Content" }));
+                if (res && res.body !== undefined) return origFetch.call(this, input, Object.assign({}, init, { body: res.body }));
+                return origFetch.apply(this, arguments);
+            };
+            wrapped.__idiscordNet = true;
+            window.fetch = wrapped;
+        }
+    }
+
+    // Hooks for the plugin APIs. Called after the patcher is set up (further down).
+    function registerApiPatches() {
+        // The user profile model's getBadges(): our badges go first in the list Discord draws.
+        // Discord's badge component already accepts an iconSrc, so nothing else needs patching.
+        addPatch("api:badges", {
+            find: "getLegacyUsername(){",
+            replacement: {
+                match: /getBadges\(\)\{.{0,100}?return\[/,
+                replace: "$&...$api.badges.list(this),",
+                label: "profile badges"
+            }
+        });
+        // Badge browser: Discord's directory store answers for our badges...
+        addPatch("api:badges", {
+            find: '"BadgeDirectoryStore"',
+            replacement: {
+                match: /getBadgeById\((\i),(\i)\)\{/,
+                replace: "$&var idiscordBadge=$api.badges.getDirectoryBadge($1);if(idiscordBadge)return idiscordBadge;",
+                label: "badge directory"
+            }
+        });
+        // ...lists them under "Your badges"...
+        addPatch("api:badges", {
+            find: "badge_directory_closed",
+            replacement: {
+                match: /(\i\.\i\.getBadges\((\i)\))(?=:\[\],\[\2\]\))/,
+                replace: "[...$api.badges.directoryFor($2),...$1]",
+                label: "badge browser list"
+            }
+        });
+        // ...and clicking one on the profile opens it there.
+        addPatch("api:badges", {
+            find: "#{intl::PROFILE_USER_BADGES}",
+            replacement: {
+                match: /legacyBadgeId:(\i),userId:(\i),.{0,100}?=\i,\i=\(0,\i\.\i\)\(\1\)/,
+                replace: "$&??$api.badges.directoryId($1,$2)",
+                label: "badge details"
+            }
+        });
+        // Server member list rows (verified against Canary, Dec 2026).
+        addPatch("api:memberList", {
+            find: "#{intl::GUILD_OWNER}),children:",
+            replacement: {
+                match: /children:\[(?=.{0,300},lostPermissionTooltipText:)/,
+                replace: "children:[$api.memberList.render(arguments[0],\"guild\"),",
+                label: "member list"
+            }
+        });
+        // DM list rows.
+        addPatch("api:memberList", {
+            find: "PrivateChannel.renderAvatar",
+            replacement: {
+                match: /decorators:(\i\.isSystemDM\(\)\?.+?:null)/,
+                replace: "decorators:[$api.memberList.render(arguments[0],\"dm\"),$1]",
+                label: "DM list"
+            }
+        });
+        // Message author line.
+        addPatch("api:messages", {
+            find: "#{intl::GUILD_COMMUNICATION_DISABLED_ICON_TOOLTIP_BODY}",
+            replacement: {
+                match: /#{intl::GUILD_COMMUNICATION_DISABLED_BOTTOM_SHEET_TITLE}.+?renderPopout:.+?(?=\])/,
+                replace: "$&,$api.messages.render(arguments[0],\"message\")",
+                label: "message header"
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Plugins
+    // ---------------------------------------------------------------------------------------
+    // A plugin file (src/plugins/*.js) calls:
+    //   iDiscord.definePlugin({
+    //       name, description,
+    //       uses: ["memberList", "messages"],       // APIs it draws into (shown on the Plugins page)
+    //       settings: { key: { type: "boolean", label, description, default } },
+    //       patches: [ ... ],                        // optional; changing these needs a restart
+    //       start(ctx), stop(ctx)
+    //   });
+    var plugins = {};
+    var pluginOrder = [];
+    var running = {};
+    var restartNeeded = {};
+
+    function pluginState(name) {
+        var all = store.all().plugins || {};
+        return all[name] || {};
+    }
+
+    function isPluginEnabled(name) {
+        var def = plugins[name];
+        if (!def || !store.all().enabled) return false;
+        var st = pluginState(name);
+        return typeof st.enabled === "boolean" ? st.enabled : !!def.defaultEnabled;
+    }
+
+    function notifySettingChange(name) {
+        var def = plugins[name];
+        if (def && running[name] && typeof def.onSettingsChange === "function") {
+            try { def.onSettingsChange(def.ctx); } catch (e) { fail("settings " + name, e); }
+        }
+    }
+
+    function getPluginSetting(name, key) {
+        var def = plugins[name], st = pluginState(name);
+        if (key in st) return st[key];
+        return def && def.settings && def.settings[key] ? def.settings[key].default : undefined;
+    }
+
+    function setPluginState(name, key, value) {
+        var all = Object.assign({}, store.all().plugins || {});
+        all[name] = Object.assign({}, all[name] || {});
+        all[name][key] = value;
+        store.set("plugins", all);
+    }
+
+    function makeContext(def) {
+        return {
+            name: def.name,
+            api: api,
+            log: function (m) { log("[" + def.name + "] " + m); },
+            getReact: getReact,
+            findStore: findStore,
+            // Find any webpack export (also checks one level into ES module exports).
+            findModule: function (predicate) { return findExports(predicate, true); },
+            useStores: useStores,
+            showTip: showTip,
+            hideTip: hideTip,
+            setStyle: function (css) { setStyle("plugin-" + def.name, css); },
+            settings: {
+                get: function (key) { return getPluginSetting(def.name, key); },
+                set: function (key, value) { setPluginState(def.name, key, value); notifySettingChange(def.name); }
+            },
+            // Download an image and get it back as a data: URL (rejects with a readable message).
+            fetchImage: function (url) {
+                if (!native || !native.fetchImage) return Promise.reject(new Error("Image downloads aren't available here."));
+                return Promise.resolve(native.fetchImage(url));
+            }
+        };
+    }
+
+    function startPlugin(name) {
+        var def = plugins[name];
+        if (!def || running[name]) return;
+        try {
+            if (typeof def.start === "function") def.start(def.ctx);
+            running[name] = true;
+        } catch (e) {
+            fail("start " + name, e);
+        }
+    }
+
+    function stopPlugin(name) {
+        var def = plugins[name];
+        if (!def || !running[name]) return;
+        running[name] = false;
+        try {
+            if (typeof def.stop === "function") def.stop(def.ctx);
+        } catch (e) {
+            fail("stop " + name, e);
+        }
+        def.ctx.setStyle(null);
+    }
+
+    function setPluginEnabled(name, on) {
+        setPluginState(name, "enabled", !!on);
+        syncPlugins();
+        var def = plugins[name];
+        if (def && def.patches && def.patches.length) restartNeeded[name] = true;
+    }
+
+    // Start/stop plugins to match settings (also follows the master switch).
+    function syncPlugins() {
+        pluginOrder.forEach(function (name) {
+            if (isPluginEnabled(name)) startPlugin(name);
+            else stopPlugin(name);
+        });
+    }
+
+    function definePlugin(def) {
+        try {
+            if (!def || typeof def.name !== "string" || !/^[A-Za-z][\w]*$/.test(def.name)) throw new Error("plugin needs a name made of letters and digits");
+            if (plugins[def.name]) throw new Error("plugin " + def.name + " is defined twice");
+            def.ctx = makeContext(def);
+            plugins[def.name] = def;
+            pluginOrder.push(def.name);
+            // A plugin's own patches only go in if it was enabled at startup. Webpack runs a module once,
+            // so turning these on or off later needs a restart.
+            var enabledAtStart = isPluginEnabled(def.name);
+            (def.patches || []).forEach(function (patch) {
+                addPatch(def.name, patch, function () { return enabledAtStart; });
+            });
+            if (enabledAtStart) startPlugin(def.name);
+        } catch (e) {
+            fail("definePlugin(" + (def && def.name) + ")", e);
+        }
+    }
+
+    // ---- Shorthands for the common kinds of plugin -------------------------------------------
+
+    // Category for plugins written before categories existed.
+    var LEGACY_CATEGORY = {
+        PlatformIndicators: "Tools", CustomBadges: "Profile", CustomProfile: "Profile", SilentTyping: "Privacy",
+        NoTrack: "Privacy", ClearURLs: "Privacy", NoReplyMention: "Chat", AnonymiseFileNames: "Privacy",
+        ShowMeYourName: "Chat", NitroEmojis: "Chat", Unindent: "Chat"
+    };
+    function categoryOf(def) { return def.category || LEGACY_CATEGORY[def.name] || "Other"; }
+
+    // A plugin that is only CSS. checks: selectors for what it changes, so the Plugins page can say
+    // whether it has found its target on screen.
+    function defineCssPlugin(def) {
+        var css = def.css;
+        definePlugin(Object.assign({}, def, {
+            start: function (ctx) { ctx.setStyle(typeof css === "function" ? css(ctx) : css); },
+            stop: function () {},
+            onSettingsChange: typeof css === "function" ? function (ctx) { ctx.setStyle(css(ctx)); } : undefined
+        }));
+    }
+
+    // Splits message text into [text, code, text, code, ...] so transforms leave code alone.
+    function outsideCode(content, fn) {
+        return content.split(/(```[\s\S]*?```|`[^`\n]*`)/).map(function (part, i) { return i % 2 ? part : fn(part); }).join("");
+    }
+
+    // A plugin that rewrites messages as you send them (and, with edits: true, when you edit).
+    //   transform(content, ctx, body) -> new content (string), or undefined for no change
+    //   payload(body, ctx) -> new body object, for fields other than the text (flags, attachments...)
+    function defineSendPlugin(def) {
+        var id = "send:" + def.name;
+        definePlugin(Object.assign({}, def, {
+            start: function (ctx) {
+                ctx.api.network.add(id, function (req) {
+                    var isSend = req.method === "POST" && /^\/channels\/\d+\/messages$/.test(req.path || "");
+                    var isEdit = def.edits && req.method === "PATCH" && /^\/channels\/\d+\/messages\/\d+$/.test(req.path || "");
+                    if (!(isSend || isEdit) || !req.body || typeof req.body !== "object") return;
+                    var body = req.body, changed = false;
+                    if (def.transform && typeof body.content === "string" && body.content) {
+                        var next = def.transform(body.content, ctx, body, isEdit, req);
+                        if (typeof next === "string" && next !== body.content) { body = Object.assign({}, body, { content: next }); changed = true; }
+                    }
+                    if (def.payload && isSend) {
+                        var nb = def.payload(body, ctx, req);
+                        if (nb && nb !== body) { body = nb; changed = true; }
+                    }
+                    if (changed) return { body: body };
+                });
+                if (def.onStart) def.onStart(ctx);
+            },
+            stop: function (ctx) { ctx.api.network.remove(id); if (def.onStop) def.onStop(ctx); }
+        }));
+    }
+
+    // A plugin that rewrites links in messages you send: rewrite(url: URL) -> new URL string or null.
+    function defineLinkPlugin(def) {
+        defineSendPlugin(Object.assign({ category: "Links" }, def, {
+            transform: function (content, ctx) {
+                return outsideCode(content, function (part) {
+                    return part.replace(/<?(https?:\/\/[^\s<>"]+[^\s<>".,:;!?)\]}'])>?/g, function (m, url) {
+                        var u;
+                        try { u = new URL(url); } catch (_) { return m; }
+                        var out = null;
+                        try { out = def.rewrite(u, ctx); } catch (_) { out = null; }
+                        return out && out !== url ? m.replace(url, out) : m;
+                    });
+                });
+            }
+        }));
+    }
+
+    // A text command: a message that starts with ".word " is rewritten by fn(rest).
+    function defineTextCommand(def) {
+        var prefix = "." + def.command + " ";
+        defineSendPlugin(Object.assign({ category: "Fun" }, def, {
+            description: def.description + " Start a message with " + prefix.trim() + " to use it.",
+            transform: function (content) {
+                var exact = content.trim().toLowerCase() === prefix.trim();
+                if (!exact && content.slice(0, prefix.length).toLowerCase() !== prefix) return;
+                var rest = exact ? "" : content.slice(prefix.length);
+                if (!rest.trim() && !def.allowEmpty) return;
+                return def.fn(rest);
+            }
+        }));
+    }
+
+    // ---- On-screen checks for plugins that declare `checks` (CSS selectors). Polled lightly.
+    var seenOnScreen = {};
+    function runChecks() {
+        if (typeof document === "undefined" || !document.querySelector) return;
+        pluginOrder.forEach(function (name) {
+            var def = plugins[name];
+            if (!def.checks || seenOnScreen[name] || !running[name]) return;
+            try {
+                if (def.checks.some(function (sel) { return document.querySelector(sel); })) {
+                    seenOnScreen[name] = true;
+                    diag("seen:" + name, name + ": found its target on screen");
+                }
+            } catch (e) { seenOnScreen[name] = false; diag("check:" + name, name + ": bad check selector: " + (e && e.message)); }
+        });
+    }
+    if (typeof setInterval === "function" && typeof document !== "undefined") {
+        var checkTimer = setInterval(runChecks, 4000);
+        if (checkTimer && checkTimer.unref) checkTimer.unref();
+    }
+
+    // Health of a plugin's hooks into Discord: its own patches plus the APIs it uses.
+    function pluginHealth(name) {
+        var def = plugins[name];
+        var owners = [name].concat((def && def.uses || []).map(function (u) { return "api:" + u; }));
+        var total = { total: 0, applied: 0, broken: 0, waiting: 0 };
+        owners.forEach(function (o) {
+            var hlt = patchHealth(o);
+            total.total += hlt.total; total.applied += hlt.applied; total.broken += hlt.broken; total.waiting += hlt.waiting;
+        });
+        return total;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // UI: small self-contained components (no dependency on Discord's component library)
+    // ---------------------------------------------------------------------------------------
+    var C = {
+        text: "var(--text-default, var(--text-normal, #dbdee1))",
+        muted: "var(--text-muted, #949ba4)",
+        header: "var(--header-primary, #f2f3f5)",
+        divider: "var(--background-modifier-accent, rgba(255,255,255,0.08))",
+        on: "#30d158",
+        off: "var(--primary-500, #80848e)",
+        accent: "#0a84ff"
+    };
+
+    var pagesCache = null;
+
+    function makePages() {
+        if (pagesCache) return pagesCache;
+        var R = getReact();
+        if (!R) return null;
+        var h = R.createElement;
+
+        function Toggle(props) {
+            var checked = !!props.checked;
+            function flip(ev) {
+                if (ev) ev.stopPropagation();
+                props.onChange(!checked);
+            }
+            return h("div", {
+                className: "idc-switch",
+                "data-on": checked ? "true" : "false",
+                role: "switch",
+                "aria-checked": checked,
+                "aria-label": props.label,
+                tabIndex: 0,
+                onClick: flip,
+                onKeyDown: function (ev) {
+                    if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); flip(ev); }
+                }
+            }, h("div", { className: "idc-switch-knob" }));
+        }
+
+        function Row(props) {
+            return h("div", { className: "idc-row" },
+                h("div", { style: { minWidth: 0 } },
+                    h("div", { className: "idc-row-title" }, props.title),
+                    props.description ? h("div", { className: "idc-row-desc" }, props.description) : null
+                ),
+                props.control
+            );
+        }
+
+        function Heading(props) {
+            return h("div", { className: "idc-heading" }, props.children);
+        }
+
+        function Group(props) {
+            return h("div", Object.assign({ className: "idc-group" }, props.attrs || {}), props.children);
+        }
+
+        function Note(props) {
+            return h("div", { className: "idc-note" }, props.children);
+        }
+
+        function GeneralPage() {
+            var useState = R.useState;
+            var s = useState(function () { return store.all(); });
+            var settings = s[0], setSettings = s[1];
+            function update(key, value) {
+                store.set(key, value);
+                setSettings(store.all());
+            }
+            return h("div", { style: { color: C.text } },
+                h(Note, null, NAME + " settings are saved to a file on your PC and apply right away."),
+                h(Heading, null, "General"),
+                h(Group, null, h(Row, {
+                    title: "Enable " + NAME,
+                    description: "Master switch for everything " + NAME + " adds, including themes.",
+                    control: h(Toggle, { checked: settings.enabled, onChange: function (v) { update("enabled", v); } })
+                }),
+                h(Row, {
+                    title: "Developer mode",
+                    description: "Extra logging while you build features.",
+                    control: h(Toggle, { checked: settings.developerMode, onChange: function (v) { update("developerMode", v); } })
+                }))
+            );
+        }
+
+        function Button(props) {
+            var hover = R.useState(false);
+            return h("button", {
+                type: "button",
+                onClick: props.onClick,
+                onMouseEnter: function () { hover[1](true); },
+                onMouseLeave: function () { hover[1](false); },
+                style: {
+                    flexShrink: 0, height: 28, padding: "0 12px", borderRadius: 7, cursor: "pointer",
+                    border: "1px solid " + C.divider, color: C.header, fontSize: 13, fontWeight: 500,
+                    background: hover[0] ? "rgba(255,255,255,0.10)" : "rgba(255,255,255,0.06)", transition: "background .15s"
+                }
+            }, props.children);
+        }
+
+        function ThemeCard(props) {
+            var t = props.theme;
+            return h("div", {
+                className: "idc-row",
+                role: "radio",
+                "aria-checked": props.selected,
+                tabIndex: 0,
+                onClick: props.onSelect,
+                onKeyDown: function (ev) { if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); props.onSelect(); } }
+            },
+                h("div", { style: { display: "flex", alignItems: "center", gap: 12, minWidth: 0 } },
+                    h("div", { style: { width: 44, height: 30, borderRadius: 7, flexShrink: 0, background: props.preview, boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.10)" } }),
+                    h("div", { style: { minWidth: 0 } },
+                        h("div", { className: "idc-row-title" }, t.name),
+                        t.description ? h("div", { className: "idc-row-desc" }, t.description) : null
+                    )
+                ),
+                h("svg", { className: "idc-check", width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true, style: { visibility: props.selected ? "visible" : "hidden" } },
+                    h("path", { d: "M3.5 8.5l3 3 6-7" }))
+            );
+        }
+
+        function Swatch(props) {
+            var w = props.wallpaper;
+            return h("div", {
+                role: "radio",
+                "aria-checked": props.selected,
+                "aria-label": w.name,
+                tabIndex: 0,
+                onClick: props.onSelect,
+                onKeyDown: function (ev) { if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); props.onSelect(); } },
+                style: { display: "flex", flexDirection: "column", alignItems: "center", gap: 6, cursor: "pointer", width: 76 }
+            },
+                h("div", { style: {
+                    width: 64, height: 42, borderRadius: 10, background: w.preview,
+                    boxShadow: (props.selected ? "0 0 0 2px var(--ig-content, #1e1f24), 0 0 0 4px var(--ig-accent, " + C.accent + "), " : "") + "inset 0 1px 0 rgba(255,255,255,0.18), inset 0 0 0 1px rgba(255,255,255,0.08)",
+                    transition: "box-shadow .15s"
+                } }),
+                h("div", { style: { color: props.selected ? C.header : C.muted, fontSize: 13 } }, w.name)
+            );
+        }
+
+        function AppearancePage() {
+            var st = R.useState(function () { return store.all(); });
+            var settings = st[0], setSettings = st[1];
+            var tl = R.useState(function () { return getThemes(); });
+            var themes = tl[0], setThemes = tl[1];
+            var msg = R.useState("");
+            function update(key, value) {
+                store.set(key, value);
+                setSettings(store.all());
+            }
+            var current = WALLPAPERS.filter(function (w) { return w.id === settings.wallpaper; })[0] || WALLPAPERS[0];
+            var paths = (native && native.paths) || {};
+            var active = settings.enabled && settings.theme !== "none";
+
+            return h("div", { style: { color: C.text } },
+                h(Heading, null, "Theme"),
+                h(Group, { attrs: { role: "radiogroup", "aria-label": "Theme" } },
+                    themes.map(function (t) {
+                        return h(ThemeCard, { key: t.id, theme: t, preview: t.preview || current.preview, selected: settings.theme === t.id, onSelect: function () { update("theme", t.id); } });
+                    }),
+                    h(ThemeCard, { key: "none", theme: { name: "Stock Discord", description: "No theme. Discord's own look." }, preview: "#313338", selected: settings.theme === "none", onSelect: function () { update("theme", "none"); } })
+                ),
+                !settings.enabled ? h(Note, null, "Themes are off because " + NAME + " is switched off on the " + NAME + " page.") : null,
+
+                h(Heading, null, "Wallpaper"),
+                h("div", { role: "radiogroup", "aria-label": "Wallpaper", style: { display: "flex", flexWrap: "wrap", gap: 14, padding: "6px 4px 0", opacity: active ? 1 : 0.5 } },
+                    WALLPAPERS.map(function (w) {
+                        return h(Swatch, { key: w.id, wallpaper: w, selected: settings.wallpaper === w.id, onSelect: function () { update("wallpaper", w.id); } });
+                    })
+                ),
+
+                h(Heading, null, "Glass"),
+                h(Group, null, h(Row, {
+                    title: "Refraction",
+                    description: "Floating menus and popouts slightly bend what's behind them. Uses more GPU.",
+                    control: h(Toggle, { checked: settings.refraction, onChange: function (v) { update("refraction", v); } })
+                }),
+                h(Row, {
+                    title: "Reduce transparency",
+                    description: "Solid panels and no blur. Easier to read and lighter on older hardware.",
+                    control: h(Toggle, { checked: settings.reduceTransparency, onChange: function (v) { update("reduceTransparency", v); } })
+                })),
+
+                h(Heading, null, "Theme files"),
+                h(Group, null, h(Row, {
+                    title: "Themes folder",
+                    description: (paths.themes || "unknown") + (msg[0] ? "  \u2014  " + msg[0] : ""),
+                    control: h(Button, { onClick: function () {
+                        var n = reloadThemes();
+                        setThemes(getThemes());
+                        msg[1]("Reloaded " + n + " theme" + (n === 1 ? "" : "s"));
+                    } }, "Reload themes")
+                }))
+            );
+        }
+
+        function GearIcon() {
+            return h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
+                h("circle", { cx: 12, cy: 12, r: 3 }),
+                h("path", { d: "M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" }));
+        }
+
+        function InfoIcon() {
+            return h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", "aria-hidden": true },
+                h("circle", { cx: 12, cy: 12, r: 8.5 }),
+                h("path", { d: "M12 11v5" }),
+                h("circle", { cx: 12, cy: 7.9, r: 0.6, fill: "currentColor" }));
+        }
+
+        function ChevronIcon() {
+            return h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
+                h("path", { d: "M6 9l6 6 6-6" }));
+        }
+
+        // One status line for a plugin, or null when everything is fine.
+        // detail: include the routine "still attaching" note (settings window only, not on cards).
+        function pluginStatus(def, detail) {
+            var enabled = isPluginEnabled(def.name);
+            if (restartNeeded[def.name]) return { text: "Restart Discord to finish turning this " + (enabled ? "on" : "off") + ".", tone: "accent" };
+            if (!enabled) return null;
+            if (def.checks && running[def.name]) {
+                if (seenOnScreen[def.name]) return detail ? { text: "Working: found what it changes on screen.", tone: "muted" } : null;
+                return { text: "Not seen on screen yet. It may only appear in some places.", tone: "muted" };
+            }
+            var health = pluginHealth(def.name);
+            if (!health.total) return null;
+            if (health.broken) return { text: "Discord changed part of the code this plugin hooks into, so some of it may not show.", tone: "warning" };
+            if (detail && health.applied < health.total) return { text: "Hooked into " + health.applied + " of " + health.total + " places. The rest attach when you first open them.", tone: "muted" };
+            return null;
+        }
+
+        // Settings window. Rendered inside the Plugins page itself, not in a portal: Discord's settings
+        // screen traps keyboard focus inside itself, and its many "layer" wrappers can switch off mouse
+        // input for everything inside them. Being part of the page avoids both; position:fixed still
+        // lets it cover the screen.
+        function PluginModal(props) {
+            var def = props.def;
+            var tick = R.useReducer(function (n) { return n + 1; }, 0);
+            R.useEffect(function () {
+                // Escape closes this window only, not Discord's whole settings screen behind it.
+                function onKey(ev) {
+                    if (ev.key !== "Escape") return;
+                    ev.stopPropagation();
+                    ev.preventDefault();
+                    props.onClose();
+                }
+                window.addEventListener("keydown", onKey, true);
+                return function () { window.removeEventListener("keydown", onKey, true); };
+            }, []);
+
+            if (def.settingsWindow) {
+                // The plugin draws the whole window itself (header, body, footer).
+                var Win = safeCache(def, "settingsWindow");
+                return h("div", {
+                    className: "idc-backdrop",
+                    onMouseDown: function (ev) { if (ev.target === ev.currentTarget) props.onClose(); }
+                }, h("div", { className: "idc-modal idc-modal-custom", role: "dialog", "aria-modal": true, "aria-label": def.displayName || def.name },
+                    h(Win, { ctx: def.ctx, onClose: props.onClose })));
+            }
+
+            var keys = Object.keys(def.settings || {}).filter(function (k) { return /^(boolean|string|text|number|select)$/.test(def.settings[k].type); });
+            var enabled = isPluginEnabled(def.name);
+            var status = pluginStatus(def, true);
+            var Panel = def.settingsPanel ? safeCache(def, "settingsPanel") : null;
+
+            var modal = h("div", {
+                className: "idc-backdrop",
+                onMouseDown: function (ev) { if (ev.target === ev.currentTarget) props.onClose(); }
+            },
+                h("div", { className: "idc-modal" + (Panel ? " idc-modal-wide" : ""), role: "dialog", "aria-modal": true, "aria-label": def.displayName || def.name },
+                    h("div", { className: "idc-modal-head" },
+                        h("div", { style: { minWidth: 0 } },
+                            h("div", { className: "idc-modal-title" }, def.displayName || def.name),
+                            def.description ? h("div", { className: "idc-modal-desc" }, def.description) : null
+                        ),
+                        h(Toggle, { checked: enabled, label: "Enable " + (def.displayName || def.name), onChange: function (v) { setPluginEnabled(def.name, v); tick[1](); props.onChange(); } })
+                    ),
+                    status ? h("div", { className: "idc-status", "data-tone": status.tone }, status.text) : null,
+                    h("div", { className: "idc-modal-body" },
+                        keys.length ? [
+                            h("div", { key: "label", className: "idc-label" }, "Settings"),
+                            keys.map(function (key) {
+                                var opt = def.settings[key];
+                                var value = getPluginSetting(def.name, key);
+                                function set(v) { setPluginState(def.name, key, v); notifySettingChange(def.name); tick[1](); props.onChange(); }
+                                if (opt.type === "text") {
+                                    return h("div", { key: key, className: "idc-row idc-row-stack" },
+                                        h("div", null,
+                                            h("div", { className: "idc-row-title" }, opt.label || key),
+                                            opt.description ? h("div", { className: "idc-row-desc" }, opt.description) : null),
+                                        h("textarea", { className: "idc-input", style: { marginTop: 10 }, spellCheck: false, "aria-label": opt.label || key,
+                                            placeholder: opt.placeholder || "", value: value == null ? "" : String(value), onChange: function (ev) { set(ev.target.value); } }));
+                                }
+                                var control;
+                                if (opt.type === "boolean") control = h(Toggle, { checked: !!value, label: opt.label || key, onChange: set });
+                                else if (opt.type === "select") control = h("select", { className: "idc-input", "aria-label": opt.label || key, value: String(value),
+                                    onChange: function (ev) { set(ev.target.value); } },
+                                    opt.options.map(function (o) { return h("option", { key: o[0], value: o[0] }, o[1]); }));
+                                else if (opt.type === "number") control = h("input", { className: "idc-input", style: { width: 90 }, type: "number", "aria-label": opt.label || key,
+                                    min: opt.min, max: opt.max, step: opt.step || 1, value: value == null ? "" : value,
+                                    onChange: function (ev) {
+                                        var n = Number(ev.target.value);
+                                        if (ev.target.value === "" || isNaN(n)) return;
+                                        if (opt.min != null) n = Math.max(opt.min, n);
+                                        if (opt.max != null) n = Math.min(opt.max, n);
+                                        set(n);
+                                    } });
+                                else control = h("input", { className: "idc-input", type: "text", spellCheck: false, "aria-label": opt.label || key,
+                                    placeholder: opt.placeholder || "", value: value == null ? "" : String(value), onChange: function (ev) { set(ev.target.value); } });
+                                return h(Row, { key: key, title: opt.label || key, description: opt.description, control: control });
+                            }),
+                            !enabled ? h("div", { key: "off", className: "idc-hint" }, "These apply once the plugin is on.") : null,
+                            Panel ? h("div", { key: "panel", style: { marginTop: 18 } }, h(Panel, { ctx: def.ctx })) : null
+                        ] : Panel ? h(Panel, { ctx: def.ctx }) : h("div", { className: "idc-hint" }, "This plugin has no settings.")
+                    ),
+                    h("div", { className: "idc-modal-foot" },
+                        h("button", { type: "button", className: "idc-button", onClick: props.onClose }, "Done"))
+                )
+            );
+            return modal;
+        }
+
+        // A plugin's own settings panel, wrapped in an error boundary once.
+        var panelCache = {};
+        function safeCache(def, which) {
+            var key = def.name + ":" + which;
+            if (!panelCache[key]) panelCache[key] = getUI().safe(def.name + "Settings", def[which]);
+            return panelCache[key];
+        }
+
+        function PluginCard(props) {
+            var def = props.def;
+            var enabled = isPluginEnabled(def.name);
+            var hasSettings = Object.keys(def.settings || {}).length > 0 || !!def.settingsPanel || !!def.settingsWindow;
+            var status = pluginStatus(def);
+            var title = def.displayName || def.name;
+            return h("div", { className: "idc-card", "data-on": enabled ? "true" : "false" },
+                h("div", { className: "idc-card-top" },
+                    h("div", { className: "idc-card-name", title: title }, title),
+                    h("button", {
+                        type: "button",
+                        className: "idc-icon-button",
+                        "aria-label": (hasSettings ? "Settings for " : "About ") + title,
+                        onClick: function () { props.onOpen(def); }
+                    }, hasSettings ? h(GearIcon) : h(InfoIcon)),
+                    h(Toggle, { checked: enabled, label: "Enable " + title, onChange: function (v) { setPluginEnabled(def.name, v); props.onChange(); } })
+                ),
+                def.description ? h("div", { className: "idc-card-desc" }, def.description) : null,
+                status ? h("div", { className: "idc-status", "data-tone": status.tone }, status.text) : null
+            );
+        }
+
+        var FILTERS = [["all", "Show All"], ["enabled", "Enabled"], ["disabled", "Disabled"]];
+        var CATEGORY_ORDER = ["Chat", "Links", "Privacy", "Declutter", "Appearance", "Profile", "Tools", "Fun", "Other"];
+
+        function FilterMenu(props) {
+            var open = R.useState(false);
+            var ref = R.useRef(null);
+            R.useEffect(function () {
+                if (!open[0]) return;
+                function away(ev) { if (ref.current && !ref.current.contains(ev.target)) open[1](false); }
+                document.addEventListener("mousedown", away, true);
+                return function () { document.removeEventListener("mousedown", away, true); };
+            }, [open[0]]);
+            var current = FILTERS.filter(function (f) { return f[0] === props.value; })[0] || FILTERS[0];
+            return h("div", { className: "idc-select", ref: ref },
+                h("button", {
+                    type: "button", className: "idc-select-button", "aria-haspopup": "listbox", "aria-expanded": open[0],
+                    onClick: function () { open[1](!open[0]); }
+                }, h("span", null, current[1]), h(ChevronIcon)),
+                open[0] ? h("div", { className: "idc-select-menu", role: "listbox" },
+                    FILTERS.map(function (f) {
+                        return h("div", {
+                            key: f[0], role: "option", "aria-selected": f[0] === props.value, className: "idc-select-option",
+                            onClick: function () { props.onChange(f[0]); open[1](false); }
+                        }, f[1]);
+                    })) : null
+            );
+        }
+
+        function PluginsPage() {
+            var tick = R.useReducer(function (n) { return n + 1; }, 0);
+            var query = R.useState("");
+            var filter = R.useState("all");
+            var openDef = R.useState(null);
+            var cat = R.useState("All");
+            var q = query[0].trim().toLowerCase();
+            var all = pluginOrder.map(function (n) { return plugins[n]; }).sort(function (a, b) {
+                return (a.displayName || a.name).localeCompare(b.displayName || b.name);
+            });
+            var cats = ["All"].concat(CATEGORY_ORDER.filter(function (c) { return all.some(function (d) { return categoryOf(d) === c; }); }));
+            var list = all.filter(function (d) {
+                if (cat[0] !== "All" && categoryOf(d) !== cat[0]) return false;
+                var on = isPluginEnabled(d.name);
+                if (filter[0] === "enabled" && !on) return false;
+                if (filter[0] === "disabled" && on) return false;
+                return !q || (d.name + " " + (d.displayName || "") + " " + (d.description || "")).toLowerCase().indexOf(q) !== -1;
+            });
+            function refresh() { tick[1](); }
+
+            return h("div", { className: "idc-plugins" },
+                h("div", { className: "idc-intro" },
+                    h("div", { className: "idc-label" }, "Plugin management"),
+                    h("div", null, "Use the gear to change a plugin's settings, or the info icon to learn what it does."),
+                    !store.all().enabled ? h("div", { style: { marginTop: 6 } }, "Plugins are off because " + NAME + " is switched off on the " + NAME + " page.") : null
+                ),
+                h("div", { className: "idc-label" }, "Filters"),
+                h("div", { className: "idc-filters" },
+                    h("input", {
+                        className: "idc-search", type: "search", placeholder: "Search for a plugin...", "aria-label": "Search plugins",
+                        value: query[0], onChange: function (ev) { query[1](ev.target.value); }
+                    }),
+                    h(FilterMenu, { value: filter[0], onChange: filter[1] })
+                ),
+                h("div", { className: "idc-chips", role: "group", "aria-label": "Categories" }, cats.map(function (c) {
+                    var n = c === "All" ? all.length : all.filter(function (d) { return categoryOf(d) === c; }).length;
+                    return h("button", { key: c, type: "button", className: "idc-chip", "aria-pressed": cat[0] === c, onClick: function () { cat[1](c); } },
+                        c, " ", h("span", { className: "idc-count" }, n));
+                })),
+                h("div", { className: "idc-label" }, "Plugins"),
+                list.length
+                    ? h("div", { className: "idc-grid" }, list.map(function (def) {
+                        return h(PluginCard, { key: def.name, def: def, onChange: refresh, onOpen: openDef[1] });
+                    }))
+                    : h("div", { className: "idc-empty" }, q || filter[0] !== "all" ? "No plugins match." : "No plugins found in the plugins folder."),
+                openDef[0] ? h(PluginModal, { def: openDef[0], onClose: function () { openDef[1](null); }, onChange: refresh }) : null
+            );
+        }
+
+        function AboutPage() {
+            var diagMsg = R.useState("");
+            var versions = {};
+            try { versions = (native && native.getVersions && native.getVersions()) || {}; } catch (_) {}
+            var paths = (native && native.paths) || {};
+            var build = (window.GLOBAL_ENV && window.GLOBAL_ENV.BUILD_NUMBER) || "unknown";
+            function info(label, value) {
+                return h(Row, { key: label, title: label, control: h("div", { style: { color: C.muted, fontSize: 14, textAlign: "right", wordBreak: "break-all", maxWidth: "60%" } }, String(value)) });
+            }
+            return h("div", { style: { color: C.text } },
+                h(Heading, null, "Environment"),
+                info("Discord build", build),
+                info("Electron", versions.electron || "unknown"),
+                info("Chromium", versions.chrome || "unknown"),
+                h(Heading, null, NAME),
+                info("Settings page hook", state.patchedModules > 0 ? "applied (" + state.patchedModules + " module)" : "not applied"),
+                info("Settings file", paths.settings || "unknown"),
+                info("Log file", paths.log || "unknown"),
+                h(Heading, null, "Troubleshooting"),
+                h(Row, {
+                    title: "Write diagnostics to the log",
+                    description: diagMsg[0] || "Adds a list of Discord's internal data stores and the code areas plugins care about to the log file. Nothing is sent anywhere.",
+                    control: h(Button, { onClick: function () { diagMsg[1](writeDiagnostics()); } }, "Write")
+                })
+            );
+        }
+
+        // Our own icon (no emoji, no dependency): three sliders.
+        function Icon(props) {
+            var size = (props && props.width) || 20;
+            var line = function (y, knobX) {
+                return [
+                    h("rect", { key: "l" + y, x: 3, y: y - 1, width: 18, height: 2, rx: 1 }),
+                    h("circle", { key: "c" + y, cx: knobX, cy: y, r: 2.6, stroke: "var(--background-primary, #313338)", strokeWidth: 1.2 })
+                ];
+            };
+            return h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "currentColor", "aria-hidden": true },
+                [].concat(line(6, 8), line(12, 16), line(18, 10)));
+        }
+
+        // Plugins icon: four rounded tiles.
+        function PluginsIcon(props) {
+            var size = (props && props.width) || 20;
+            function tile(x, y) { return h("rect", { key: x + "-" + y, x: x, y: y, width: 7.5, height: 7.5, rx: 2.2, stroke: "currentColor", strokeWidth: 1.8 }); }
+            return h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", "aria-hidden": true },
+                tile(3.5, 3.5), tile(13, 3.5), tile(3.5, 13), tile(13, 13));
+        }
+
+        function PerformancePage() {
+            var st = R.useState(function () { return store.all(); });
+            var settings = st[0];
+            function update(key, value) { store.set(key, value); st[1](store.all()); }
+            var stats = R.useState(null);
+            var restart = R.useState(false);
+            R.useEffect(function () {
+                var alive = true, longTasks = 0, obs = null;
+                try {
+                    obs = new PerformanceObserver(function (list) { longTasks += list.getEntries().length; });
+                    obs.observe({ entryTypes: ["longtask"] });
+                } catch (_) { obs = null; }
+                function round() {
+                    sampleFrames(1500, function (r) {
+                        if (!alive) return;
+                        var mem = typeof performance !== "undefined" && performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null;
+                        var nodes = document.getElementsByTagName ? document.getElementsByTagName("*").length : null;
+                        stats[1]({ fps: r ? r.fps : null, hitches: r ? r.slowFrames : null, mem: mem, nodes: nodes, longTasks: longTasks });
+                        longTasks = 0;
+                        setTimeout(function () { if (alive) round(); }, 1000);
+                    });
+                }
+                round();
+                return function () { alive = false; if (obs) obs.disconnect(); };
+            }, []);
+            var level = perfLevel();
+            var s = stats[0];
+            function stat(value, label) {
+                return h("div", { className: "idc-stat" }, h("div", { className: "idc-stat-value" }, value == null ? "\u2013" : value), h("div", { className: "idc-stat-label" }, label));
+            }
+            var MODES = [["auto", "Automatic"], ["quality", "Quality"], ["balanced", "Balanced"], ["light", "Light"]];
+            var LEVEL_TEXT = {
+                quality: "All glass effects: blur everywhere and refraction on menus.",
+                balanced: "Blur only on menus and tooltips. The big panels use clear, unblurred glass, which looks almost the same and costs far less.",
+                light: "No blur or transparency anywhere. Solid panels. Best for older PCs, laptops on battery, and games running beside Discord."
+            };
+            function restartRow(key, title, description) {
+                return h(Row, { title: title, description: description, control: h(Toggle, { checked: !!settings[key], label: title, onChange: function (v) { update(key, v); restart[1](true); } }) });
+            }
+            return h("div", { style: { color: C.text } },
+                h(Heading, null, "Right now"),
+                h("div", { className: "idc-meter" },
+                    stat(s && s.fps, "frames per second"),
+                    stat(s && s.hitches, "hitches (last 1.5 s)"),
+                    stat(s && s.mem != null ? s.mem + " MB" : null, "memory used by Discord's page"),
+                    stat(s && s.nodes != null ? s.nodes.toLocaleString() : null, "elements on screen")),
+                h(Note, null, "60 frames per second with no hitches is perfectly smooth. Long freezes show up as hitches."),
+
+                h(Heading, null, "Performance level"),
+                h(Group, null,
+                    h(Row, {
+                        title: "Level",
+                        description: (settings.perfMode === "auto" ? "Using " + level[0].toUpperCase() + level.slice(1) + ". " + autoReason + " " : "") + LEVEL_TEXT[level],
+                        control: h("div", { className: "idc-segment", role: "group", "aria-label": "Performance level" }, MODES.map(function (m) {
+                            return h("button", { key: m[0], type: "button", "aria-pressed": (settings.perfMode || "auto") === m[0], onClick: function () { update("perfMode", m[0]); } }, m[1]);
+                        }))
+                    })),
+
+                h(Heading, null, "Smoothness"),
+                h(Group, null,
+                    h(Row, { title: "Pause animations in the background", description: "Animated avatars, effects and loaders stop while you're in another window or game, so Discord stops drawing what nobody sees.",
+                        control: h(Toggle, { checked: !!settings.pauseInBackground, label: "Pause animations in the background", onChange: function (v) { update("pauseInBackground", v); } }) }),
+                    h(Row, { title: "Reduce motion", description: "Turns off Discord's sliding, fading and bouncing animations. Everything appears instantly.",
+                        control: h(Toggle, { checked: !!settings.reduceMotion, label: "Reduce motion", onChange: function (v) { update("reduceMotion", v); } }) }),
+                    h(Row, { title: "Lighter chat (experimental)", description: "Messages scrolled out of view aren't drawn until you scroll back to them. Helps in busy channels; if scrolling ever jumps, turn it off.",
+                        control: h(Toggle, { checked: !!settings.lighterChat, label: "Lighter chat", onChange: function (v) { update("lighterChat", v); } }) })),
+
+                h(Heading, null, "System"),
+                h(Group, null,
+                    restartRow("gpuRasterization", "Draw with the graphics card", "Lets the GPU draw text and images instead of the CPU, which frees the CPU for everything else. Turn off if you see flicker."),
+                    restartRow("highPriority", "Higher priority for Discord", "Asks Windows to give Discord CPU time ahead of background apps, so it stays responsive while you game or work.")),
+                restart[0] ? h(Note, null, "Restart Discord fully (quit from the tray, then open it) for the System settings to apply.") : null,
+
+                h(Heading, null, "Also helps"),
+                h(Note, null, "No Track (Plugins) stops Discord sending analytics in the background. Hide plugins in Declutter remove things you don't use, so there's less to draw.")
+            );
+        }
+
+        // Performance icon: a gauge.
+        function PerformanceIcon(props) {
+            var size = (props && props.width) || 20;
+            return h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", "aria-hidden": true },
+                h("path", { d: "M4.6 17.5a8.25 8.25 0 1 1 14.8 0", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" }),
+                h("path", { d: "M12 13.5l4-4.5", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" }),
+                h("circle", { cx: 12, cy: 13.5, r: 1.6, fill: "currentColor" }));
+        }
+
+        // Appearance icon: a circle, half filled.
+        function AppearanceIcon(props) {
+            var size = (props && props.width) || 20;
+            return h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", "aria-hidden": true },
+                h("circle", { cx: 12, cy: 12, r: 8.25, stroke: "currentColor", strokeWidth: 1.8 }),
+                h("path", { d: "M12 3.75a8.25 8.25 0 0 1 0 16.5z", fill: "currentColor" }));
+        }
+
+        // About icon: an "i" in a circle.
+        function AboutIcon(props) {
+            var size = (props && props.width) || 20;
+            return h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", "aria-hidden": true },
+                h("circle", { cx: 12, cy: 12, r: 8.25, stroke: "currentColor", strokeWidth: 1.8 }),
+                h("rect", { x: 11, y: 10.5, width: 2, height: 6, rx: 1, fill: "currentColor" }),
+                h("circle", { cx: 12, cy: 7.75, r: 1.15, fill: "currentColor" }));
+        }
+
+        var safe = getUI().safe;
+
+        pagesCache = {
+            GeneralPage: safe("GeneralPage", GeneralPage),
+            PluginsPage: safe("PluginsPage", PluginsPage),
+            PluginModal: PluginModal,
+            AppearancePage: safe("AppearancePage", AppearancePage),
+            PerformancePage: safe("PerformancePage", PerformancePage),
+            PerformanceIcon: safe("PerformanceIcon", PerformanceIcon, true),
+            AboutPage: safe("AboutPage", AboutPage),
+            Icon: safe("Icon", Icon, true),
+            PluginsIcon: safe("PluginsIcon", PluginsIcon, true),
+            AppearanceIcon: safe("AppearanceIcon", AppearanceIcon, true),
+            AboutIcon: safe("AboutIcon", AboutIcon, true)
+        };
+        return pagesCache;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The settings sidebar section
+    // ---------------------------------------------------------------------------------------
+    function buildEntry(o) {
+        var panel = {
+            key: o.key + "_panel",
+            type: LayoutTypes.PANEL,
+            useTitle: function () { return o.panelTitle || o.title; },
+            buildLayout: function () {
+                return [{
+                    type: LayoutTypes.CATEGORY,
+                    key: o.key + "_category",
+                    buildLayout: function () {
+                        return [{
+                            type: LayoutTypes.CUSTOM,
+                            key: o.key + "_custom",
+                            Component: o.Component,
+                            useSearchTerms: function () { return [o.title]; }
+                        }];
+                    }
+                }];
+            }
+        };
+        return {
+            key: o.key,
+            type: LayoutTypes.SIDEBAR_ITEM,
+            useTitle: function () { return o.title; },
+            icon: function () { return getReact().createElement(o.Icon, { width: 20, height: 20 }); },
+            buildLayout: function () { return [panel]; }
+        };
+    }
+
+    // Called by the patched Discord module INSTEAD of `original.buildLayout()`.
+    // Must always return a layout, no matter what goes wrong here.
+    function buildLayout(original) {
+        var layout = original.buildLayout();
+        try {
+            state.layoutCalls++;
+            diag("called", "buildLayout hook is being called by Discord");
+            if (!original || original.key !== "$Root" || !Array.isArray(layout)) {
+                diag("other:" + String(original && original.key), "buildLayout call on a non-root builder, key=" + String(original && original.key) + ", isArray=" + Array.isArray(layout));
+                return layout;
+            }
+            diag("root", "root layout top-level keys = " + JSON.stringify(layout.map(function (x) { return x && x.key; })));
+            if (!store.all().enabled) { diag("disabled", "mod is switched off in settings"); return layout; }
+            if (layout.some(function (s) { return s && s.key === SECTION_KEY; })) return layout;
+
+            resolveLayoutTypes();
+            diag("types", "layout types = " + JSON.stringify(LayoutTypes) + ", foundLive=" + layoutTypesResolved);
+            var pages = makePages();
+            if (!pages) {
+                diag("noReact", "React NOT found. webpack instances seen=" + instances.length + ", with module cache=" + instances.filter(function (i) { return i.c; }).length);
+                return layout;
+            }
+            diag("react", "React found, building section");
+
+            var entries = [
+                buildEntry({ key: "idiscord_main", title: NAME, panelTitle: NAME + " Settings", Component: pages.GeneralPage, Icon: pages.Icon }),
+                buildEntry({ key: "idiscord_plugins", title: "Plugins", panelTitle: "Plugins", Component: pages.PluginsPage, Icon: pages.PluginsIcon }),
+                buildEntry({ key: "idiscord_appearance", title: "Appearance", panelTitle: "Appearance", Component: pages.AppearancePage, Icon: pages.AppearanceIcon }),
+                buildEntry({ key: "idiscord_performance", title: "Performance", panelTitle: "Performance", Component: pages.PerformancePage, Icon: pages.PerformanceIcon }),
+                buildEntry({ key: "idiscord_about", title: "About", panelTitle: "About " + NAME, Component: pages.AboutPage, Icon: pages.AboutIcon })
+            ];
+
+            var section = {
+                key: SECTION_KEY,
+                type: LayoutTypes.SECTION,
+                useTitle: function () { return NAME + " Settings"; },
+                buildLayout: function () { return entries; }
+            };
+
+            // Same spot Vencord uses by default: just above the Nitro/billing section.
+            var idx = layout.findIndex(function (s) { return s && typeof s.key === "string" && s.key === "billing_section"; });
+            var foundBilling = idx !== -1;
+            if (!foundBilling) idx = 2;
+            layout.splice(idx, 0, section);
+            diag("inserted", "section inserted at index " + idx + " (billing_section " + (foundBilling ? "found" : "not found") + ")");
+        } catch (e) {
+            fail("buildLayout", e);
+        }
+        return layout;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Patching Discord's webpack modules
+    // ---------------------------------------------------------------------------------------
+    // A patch = { find, replacement: [{ match, replace }] }, same shape Vencord uses:
+    //   find         plain string (fast indexOf) or RegExp that picks the module
+    //   match        RegExp run on the module's source; replace is a string ($1 etc.) or function
+    // Shorthands, expanded once when the patch is added:
+    //   \i                 any minified identifier
+    //   #{intl::KEY}       Discord's hashed translation key for KEY
+    //   $self              this plugin's object        $api   window.iDiscord.api
+
+    // xxHash64 (seed 0) over UTF-8. Discord names translation strings by this hash of their key.
+    var XXH = (function () {
+        if (typeof BigInt !== "function") return null;
+        var P1 = BigInt("0x9E3779B185EBCA87"), P2 = BigInt("0xC2B2AE3D27D4EB4F"), P3 = BigInt("0x165667B19E3779F9"),
+            P4 = BigInt("0x85EBCA77C2B2AE63"), P5 = BigInt("0x27D4EB2F165667C5"), M = BigInt("0xFFFFFFFFFFFFFFFF");
+        var N0 = BigInt(0), N8 = BigInt(8);
+        function rotl(x, r) { return ((x << BigInt(r)) | (x >> BigInt(64 - r))) & M; }
+        function round(acc, lane) { return (rotl((acc + lane * P2) & M, 31) * P1) & M; }
+        function merge(acc, val) { return ((((acc ^ round(N0, val)) * P1) & M) + P4) & M; }
+        return function (str) {
+            var b = new TextEncoder().encode(str), len = b.length, i = 0, h, k;
+            function u64(at) { var v = N0; for (var q = 7; q >= 0; q--) v = (v << N8) | BigInt(b[at + q]); return v; }
+            function u32(at) { return BigInt(((b[at] | (b[at + 1] << 8) | (b[at + 2] << 16)) >>> 0) + b[at + 3] * 16777216); }
+            if (len >= 32) {
+                var v1 = (P1 + P2) & M, v2 = P2, v3 = N0, v4 = (N0 - P1) & M;
+                for (; i + 32 <= len; i += 32) { v1 = round(v1, u64(i)); v2 = round(v2, u64(i + 8)); v3 = round(v3, u64(i + 16)); v4 = round(v4, u64(i + 24)); }
+                h = (rotl(v1, 1) + rotl(v2, 7) + rotl(v3, 12) + rotl(v4, 18)) & M;
+                h = merge(h, v1); h = merge(h, v2); h = merge(h, v3); h = merge(h, v4);
+            } else h = P5;
+            h = (h + BigInt(len)) & M;
+            for (; i + 8 <= len; i += 8) h = (((rotl(h ^ round(N0, u64(i)), 27) * P1) & M) + P4) & M;
+            if (i + 4 <= len) { h = (((rotl(h ^ ((u32(i) * P1) & M), 23) * P2) & M) + P3) & M; i += 4; }
+            for (; i < len; i++) h = (rotl(h ^ ((BigInt(b[i]) * P5) & M), 11) * P1) & M;
+            h ^= h >> BigInt(33); h = (h * P2) & M; h ^= h >> BigInt(29); h = (h * P3) & M; h ^= h >> BigInt(32);
+            return h;
+        };
+    })();
+
+    var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    function intlHash(key) {
+        var h = XXH(key), b = [];
+        for (var i = 0; i < 5; i++) b.push(Number((h >> BigInt(8 * i)) & BigInt(255))); // little-endian bytes
+        return B64[b[0] >> 2] + B64[((b[0] & 3) << 4) | (b[1] >> 4)] + B64[((b[1] & 15) << 2) | (b[2] >> 6)] +
+            B64[b[2] & 63] + B64[b[3] >> 2] + B64[((b[3] & 3) << 4) | (b[4] >> 4)];
+    }
+
+    function escapeRe(text) { return text.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&"); }
+
+    // In code, a hash shows up as `.AbC123` or, when it starts with a digit or has + or /, as `["Ab+12/"]`.
+    function intlInString(source) {
+        return source.replace(/#\{intl::([\w$+\/]+)\}/g, function (_, key) {
+            var hash = intlHash(key);
+            return /^\d|[+\/]/.test(hash) ? '["' + hash + '"]' : "." + hash;
+        });
+    }
+
+    function canonicalMatch(match) {
+        if (typeof match === "string") return intlInString(match);
+        var source = match.source.replace(/#\{intl::([\w$+\/]+)\}/g, function (_, key) {
+            var hash = escapeRe(intlHash(key));
+            return '(?:\\.' + hash + '|\\["' + hash + '"\\])';
+        });
+        source = source.replace(/(\\*)\\i/g, function (all, slashes) {
+            return slashes.length % 2 === 0 ? slashes + "(?:[A-Za-z_$][\\w$]*)" : all.slice(1);
+        });
+        return new RegExp(source, match.flags);
+    }
+
+    function canonicalReplace(replace, owner) {
+        var self = "window." + NAME + ".plugins.get(" + JSON.stringify(owner) + ")";
+        var api = "window." + NAME + ".api";
+        function fix(text) { return text.split("$self").join(self).split("$api").join(api); }
+        if (typeof replace === "function") return function () { return fix(String(replace.apply(this, arguments))); };
+        return fix(String(replace));
+    }
+
+    var patches = [];
+
+    // owner: plugin name, or "core"/"api:*" for iDiscord's own. enabled(): checked when a module loads.
+    function addPatch(owner, patch, enabled) {
+        try {
+            var replacements = Array.isArray(patch.replacement) ? patch.replacement : [patch.replacement];
+            patches.push({
+                owner: owner,
+                find: typeof patch.find === "string" ? intlInString(patch.find) : canonicalMatch(patch.find),
+                replacement: replacements.map(function (r) {
+                    return { match: canonicalMatch(r.match), replace: canonicalReplace(r.replace, owner), label: r.label || "" };
+                }),
+                enabled: enabled || function () { return true; },
+                found: 0,    // modules whose source contained `find`
+                applied: 0,  // of those, modules where every replacement matched
+                broken: 0    // modules where at least one replacement no longer matched
+            });
+        } catch (e) {
+            fail("addPatch(" + owner + ")", e);
+        }
+    }
+
+    // How a plugin's hooks are doing, for the Plugins page.
+    function patchHealth(owner) {
+        var own = patches.filter(function (p) { return p.owner === owner; });
+        return {
+            total: own.length,
+            applied: own.filter(function (p) { return p.applied > 0; }).length,
+            broken: own.filter(function (p) { return p.broken > 0 && p.applied === 0; }).length,
+            waiting: own.filter(function (p) { return p.found === 0; }).length
+        };
+    }
+
+    function findIsIn(src, find) {
+        return typeof find === "string" ? src.indexOf(find) !== -1 : find.test(src);
+    }
+
+    // Webpack module factories come in three shapes after minification:
+    //   function(e,t,n){...}      (normal function)
+    //   (e,t,n)=>{...} or e=>{...} (arrow function)
+    //   419954(e,t,n){...}        (object method shorthand; this is what broke the first version)
+    // eval needs an expression, so turn each into one.
+    function wrapFactorySource(src) {
+        if (/^\s*(async\s+)?function\b/.test(src)) return "0," + src;
+        if (/^\s*(\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>/.test(src)) return "0," + src;
+        return "0,function" + src.slice(src.indexOf("("));
+    }
+
+    var seen = {};      // "owner|find|id" already counted (one module sits in several webpack tables)
+    var patchedIds = {};
+
+    function countOnce(key) {
+        if (seen[key]) return false;
+        seen[key] = true;
+        return true;
+    }
+
+    function patchFactory(id, factory, owner) {
+        if (typeof factory !== "function" || !patches.length) return factory;
+        var src;
+        try {
+            src = Function.prototype.toString.call(factory);
+        } catch (_) {
+            return factory;
+        }
+
+        var code = src, touched = [], settingsModule = false;
+        for (var i = 0; i < patches.length; i++) {
+            var p = patches[i];
+            if (!findIsIn(src, p.find)) continue;
+            var enabled = false;
+            try { enabled = p.enabled(); } catch (_) {}
+            if (!enabled) continue;
+            var key = p.owner + "|" + String(p.find) + "|" + String(id), first = countOnce(key);
+            if (first) p.found++;
+
+            var next = code, ok = true;
+            for (var r = 0; r < p.replacement.length; r++) {
+                var rep = p.replacement[r], before = next;
+                next = next.replace(rep.match, rep.replace);
+                if (next === before) {
+                    ok = false;
+                    if (first) {
+                        log("Found the module for " + p.owner + " (" + String(id) + ") but its code no longer matches the patch" +
+                            (rep.label ? " '" + rep.label + "'" : "") + ". Discord probably changed it.");
+                    }
+                }
+            }
+            if (!ok) {
+                if (first) p.broken++;
+                if (p.owner === "core") state.patchFailed = true;
+                continue; // all-or-nothing per patch: a half-applied patch can break Discord's code
+            }
+            code = next;
+            touched.push(p);
+            if (p.owner === "core") settingsModule = true;
+        }
+        if (!touched.length) return factory;
+
+        try {
+            var patched = (0, eval)(wrapFactorySource(code) + "\n//# sourceURL=" + NAME + "-module-" + String(id));
+            if (typeof patched !== "function") return factory;
+            touched.forEach(function (p) {
+                if (countOnce("applied|" + p.owner + "|" + String(p.find) + "|" + String(id))) {
+                    p.applied++;
+                    if (p.owner !== "core") log("Patched module " + String(id) + " for " + p.owner);
+                }
+            });
+            if (settingsModule) {
+                // Run-time owner check: whichever instance actually runs the settings module owns settings.
+                // (The same factory can sit in several instances' tables; only the one that requires it matters.)
+                var patchedRun = patched;
+                patched = function (module, exports, req) {
+                    if (req && req.c && settingsOwner !== req) {
+                        settingsOwner = req;
+                        log("settings module " + String(id) + " is run by webpack instance #" + (instances.indexOf(req) + 1) + " of " + instances.length);
+                    }
+                    return patchedRun.apply(this, arguments);
+                };
+                if (owner && !settingsOwner) settingsOwner = owner;
+                if (!patchedIds[id]) {
+                    patchedIds[id] = true;
+                    state.patchedModules++;
+                    log("Patched settings module " + String(id));
+                }
+            }
+            return patched;
+        } catch (e) {
+            fail("patchFactory(" + String(id) + ", " + touched.map(function (p) { return p.owner; }).join("+") + ")", e);
+            return factory;
+        }
+    }
+
+    // iDiscord's own settings section.
+    addPatch("core", {
+        find: ".buildLayout().map",
+        replacement: { match: /(\i)\.buildLayout\(\)(?=\.map)/, replace: "window." + NAME + ".buildLayout($1)", label: "settings sidebar" }
+    });
+    registerApiPatches();
+
+    function hookModules(wreqFn, modules) {
+        // 1) factories that already exist
+        var ids = Object.keys(modules);
+        for (var i = 0; i < ids.length; i++) {
+            var original = modules[ids[i]];
+            var patched = patchFactory(ids[i], original, wreqFn);
+            if (patched !== original) modules[ids[i]] = patched;
+        }
+        // 2) factories webpack adds later (lazy-loaded chunks)
+        return new Proxy(modules, {
+            set: function (target, prop, value) {
+                target[prop] = patchFactory(prop, value, wreqFn);
+                return true;
+            }
+        });
+    }
+
+    function installHook() {
+        try {
+            Object.defineProperty(Function.prototype, "m", {
+                configurable: true,
+                enumerable: false,
+                set: function (modules) {
+                    var self = this;
+                    var value = modules;
+                    try {
+                        // Only webpack's own require function looks like this.
+                        var looksLikeWebpack =
+                            modules && typeof modules === "object" && /exports\s*:\s*\{\s*\}/.test(String(self));
+                        if (looksLikeWebpack) {
+                            if (instances.indexOf(self) === -1 && instances.length < 20) instances.push(self);
+                            value = hookModules(self, modules);
+                        }
+                    } catch (e) {
+                        fail("m setter", e);
+                    }
+                    Object.defineProperty(self, "m", { value: value, writable: true, configurable: true, enumerable: true });
+                }
+            });
+            state.hookInstalled = true;
+            log("webpack hook installed");
+        } catch (e) {
+            fail("installHook", e);
+        }
+    }
+
+    // Public handle (also what the patched Discord code calls into).
+    window[NAME] = {
+        buildLayout: buildLayout, state: state, store: store,
+        applyAppearance: applyAppearance, reloadThemes: reloadThemes,
+        perfLevel: perfLevel,
+        definePlugin: definePlugin,
+        defineCssPlugin: defineCssPlugin,
+        defineSendPlugin: defineSendPlugin,
+        defineLinkPlugin: defineLinkPlugin,
+        defineTextCommand: defineTextCommand,
+        outsideCode: outsideCode,
+        toast: toast,
+        setStyle: setStyle,
+        plugins: { get: function (name) { return plugins[name]; }, list: function () { return pluginOrder.slice(); }, isEnabled: isPluginEnabled, setEnabled: setPluginEnabled, health: pluginHealth },
+        api: api,
+        diagnostics: writeDiagnostics,
+        _patches: patches, _intlHash: intlHash, _findStore: findStore, _makePages: makePages,
+        _instances: instances, _patchFactory: patchFactory, _wrapFactorySource: wrapFactorySource
+    };
+
+    installHook();
+    installNetwork();
+    onDomReady(function () {
+        setStyle("core", coreCss);
+        applyAppearance();
+    });
+})();

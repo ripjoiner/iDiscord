@@ -1,0 +1,400 @@
+/**
+ * @name Liquid Glass
+ * @description A translucent sidebar and a calm content pane over a soft wallpaper, after macOS. Dark mode.
+ * @author iDiscord
+ * @order 1
+ * @preview linear-gradient(135deg, #3b3360, #23365a 60%, #121318)
+ */
+
+/*
+ * Design
+ * ------
+ * Modeled on macOS: the window is two surfaces floating over a quiet wallpaper.
+ *   Sidebar   the channel list and your account, in a translucent blurred material.
+ *   Content   chat and member list, one calm, nearly opaque pane.
+ * Separation comes from hairlines and a soft lift shadow, not from stacked tints.
+ * Selection is a neutral fill in lists and the system accent in menus, as on macOS.
+ *
+ * All colors are tokens in the first block. Midnight Glass and Daylight Glass are generated
+ * from this same file with different tokens, so the three themes cannot drift apart.
+ *
+ * Class names are matched by their stable prefix only ([class^="menu_"], [class*=" menu_"]);
+ * the hashed suffix changes with Discord updates.
+ *
+ * iDiscord sets on <html>:
+ *   data-idiscord-wallpaper     dusk | lagoon | graphite | none
+ *   data-idiscord-refraction    on | off
+ *   data-idiscord-transparency  reduced | full
+ */
+
+/* ================================================================== tokens */
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) {
+    --ig-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "gg sans", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+
+    --ig-r-pane: 16px;
+    --ig-r-float: 12px;
+    --ig-r-control: 10px;
+    --ig-r-row: 7px;
+    --ig-r-item: 5px;
+    --ig-gap: 8px;
+
+    --ig-wallpaper: radial-gradient(100% 80% at 8% 0%, #3b3360 0%, transparent 60%), radial-gradient(80% 70% at 100% 10%, #4a2e45 0%, transparent 55%), radial-gradient(100% 80% at 70% 100%, #23365a 0%, transparent 62%), #121318;
+    --ig-sidebar: rgba(40, 41, 48, 0.52);
+    --ig-panel: rgba(46, 47, 55, 0.80);
+    --ig-content: rgba(24, 25, 30, 0.86);
+    --ig-window: rgba(30, 31, 37, 0.88);
+    --ig-menu: rgba(38, 39, 46, 0.80);
+    --ig-tooltip: rgba(46, 47, 54, 0.94);
+    --ig-raised: rgba(255, 255, 255, 0.05);
+    --ig-raised-strong: rgba(255, 255, 255, 0.08);
+    --ig-well: rgba(0, 0, 0, 0.16);
+    --ig-fill: rgba(255, 255, 255, 0.055);
+    --ig-hover: rgba(255, 255, 255, 0.05);
+    --ig-row-hover: rgba(255, 255, 255, 0.025);
+    --ig-selected: rgba(255, 255, 255, 0.10);
+    --ig-hairline: rgba(255, 255, 255, 0.075);
+    --ig-hairline-strong: rgba(255, 255, 255, 0.16);
+    --ig-scroll: rgba(255, 255, 255, 0.18);
+    --ig-scrim: rgba(0, 0, 0, 0.45);
+    --ig-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    --ig-lift: 0 1px 2px rgba(0, 0, 0, 0.22), 0 10px 30px rgba(0, 0, 0, 0.22);
+    --ig-float-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.38);
+    --ig-window-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 28px 80px rgba(0, 0, 0, 0.5);
+    --ig-material: blur(40px) saturate(180%);
+    --ig-accent: #0a84ff;
+    --ig-on-accent: #ffffff;
+}
+
+html[data-idiscord-wallpaper="lagoon"]:is(.theme-dark, .theme-darker, .theme-midnight) {
+    --ig-wallpaper: radial-gradient(100% 80% at 8% 0%, #1d4a55 0%, transparent 60%), radial-gradient(80% 70% at 100% 10%, #1f3a66 0%, transparent 55%), radial-gradient(100% 80% at 65% 100%, #1a4a48 0%, transparent 62%), #0f1517;
+}
+
+html[data-idiscord-wallpaper="graphite"]:is(.theme-dark, .theme-darker, .theme-midnight) {
+    --ig-wallpaper: radial-gradient(100% 80% at 10% 0%, #34363d 0%, transparent 62%), radial-gradient(90% 80% at 100% 100%, #26282e 0%, transparent 62%), #141518;
+}
+
+html[data-idiscord-wallpaper="none"]:is(.theme-dark, .theme-darker, .theme-midnight) {
+    --ig-wallpaper: #16171b;
+}
+
+/* Reduce transparency (iDiscord setting): same layout, solid fills, no blur. */
+html[data-idiscord-transparency="reduced"]:is(.theme-dark, .theme-darker, .theme-midnight),
+html[data-idiscord-transparency="reduced"]:is(.theme-dark, .theme-darker, .theme-midnight) :is(.theme-dark, .theme-darker, .theme-midnight) {
+    --ig-panel: #2a2b31 !important;
+    --ig-sidebar: #202127 !important;
+    --ig-content: #18191d !important;
+    --ig-window: #1e1f24 !important;
+    --ig-menu: #26272d !important;
+    --ig-tooltip: #2e2f35 !important;
+}
+
+/* ================================================== Discord's own variables */
+/* Inside the panes, Discord's layered backgrounds are cleared so each pane reads as one surface.
+   !important because Discord re-declares these on nested theme containers (layers, popouts). */
+
+html:is(.theme-dark, .theme-darker, .theme-midnight),
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is(.theme-dark, .theme-darker, .theme-midnight) {
+    --app-frame-background: transparent !important;
+    --app-frame-border: transparent !important;
+    --background-base-lowest: transparent !important;
+    --background-base-lower: transparent !important;
+    --background-base-low: transparent !important;
+    --background-secondary-alt: transparent !important;
+    --bg-base-tertiary: transparent !important;
+    --bg-base-secondary: transparent !important;
+    --bg-base-primary: transparent !important;
+    --chat-background: transparent !important;
+    --chat-background-default: transparent !important;
+    --panel-bg: transparent !important;
+    --channeltextarea-background: transparent !important;
+
+    --background-surface-high: var(--ig-raised) !important;
+    --background-surface-higher: var(--ig-raised) !important;
+    --background-surface-highest: var(--ig-raised-strong) !important;
+    --modal-background: var(--ig-window) !important;
+    --card-background-default: var(--ig-fill) !important;
+    --input-background-default: var(--ig-fill) !important;
+
+    --background-modifier-hover: var(--ig-hover) !important;
+    --background-modifier-active: var(--ig-selected) !important;
+    --background-modifier-selected: var(--ig-selected) !important;
+    --background-mod-subtle: var(--ig-hover) !important;
+    --background-mod-normal: var(--ig-selected) !important;
+    --background-message-hover: var(--ig-row-hover) !important;
+
+    /* One accent everywhere, as on macOS: Discord's purple becomes the system blue. */
+    --brand-500: var(--ig-accent) !important;
+    --brand-560: color-mix(in srgb, var(--ig-accent) 88%, black) !important;
+    --brand-600: color-mix(in srgb, var(--ig-accent) 80%, black) !important;
+    --brand-experiment: var(--ig-accent) !important;
+    --brand-experiment-500: var(--ig-accent) !important;
+    --brand-experiment-560: color-mix(in srgb, var(--ig-accent) 88%, black) !important;
+    --control-brand-foreground: var(--ig-accent) !important;
+    --control-brand-foreground-new: var(--ig-accent) !important;
+    --button-filled-brand-background: var(--ig-accent) !important;
+    --button-filled-brand-background-hover: color-mix(in srgb, var(--ig-accent) 88%, black) !important;
+    --button-filled-brand-background-active: color-mix(in srgb, var(--ig-accent) 80%, black) !important;
+    --text-brand: var(--ig-accent) !important;
+    --focus-primary: var(--ig-accent) !important;
+
+    --border-subtle: var(--ig-hairline) !important;
+    --border-faint: var(--ig-hairline) !important;
+
+    --scrollbar-thin-thumb: var(--ig-scroll) !important;
+    --scrollbar-thin-track: transparent !important;
+    --scrollbar-auto-thumb: var(--ig-scroll) !important;
+    --scrollbar-auto-track: transparent !important;
+    --scrollbar-auto-scrollbar-color-thumb: var(--ig-scroll) !important;
+    --scrollbar-auto-scrollbar-color-track: transparent !important;
+}
+
+/* ============================================================== wallpaper */
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) {
+    background: var(--ig-wallpaper) fixed !important;
+}
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) body,
+html:is(.theme-dark, .theme-darker, .theme-midnight) #app-mount,
+html:is(.theme-dark, .theme-darker, .theme-midnight) #app-mount :is([class^="bg_"], [class*=" bg_"]) {
+    background: transparent !important;
+}
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) body {
+    --font-primary: var(--ig-font);
+    --font-display: var(--ig-font);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+}
+
+/* ================================================================= layout */
+
+/* Server rail: sits directly on the wallpaper, like a Dock. */
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="guilds_"], [class*=" guilds_"]) {
+    background: transparent !important;
+}
+
+/* Sidebar: one floating material surface holding the channel list and your account. */
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="base_"], [class*=" base_"]) > :is([class^="content_"], [class*=" content_"]) > :is([class^="sidebar_"], [class*=" sidebar_"]) {
+    margin: 0 var(--ig-gap) var(--ig-gap) 0;
+    border-radius: var(--ig-r-pane);
+    overflow: hidden;
+    background: var(--ig-sidebar) !important;
+    -webkit-backdrop-filter: var(--ig-material);
+    backdrop-filter: var(--ig-material);
+    box-shadow: var(--ig-edge), var(--ig-lift);
+}
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="sidebarList_"], [class*=" sidebarList_"]) {
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+
+/* Your account: in this Discord layout it floats over the bottom of both the server rail and the
+   channel list, so it is its own frosted card that the lists scroll beneath. */
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="panels_"], [class*=" panels_"]) {
+    margin: 0 var(--ig-gap) var(--ig-gap);
+    border-radius: var(--ig-r-pane);
+    background: var(--ig-panel) !important;
+    -webkit-backdrop-filter: var(--ig-material);
+    backdrop-filter: var(--ig-material);
+    box-shadow: var(--ig-edge), var(--ig-float-shadow);
+    overflow: hidden;
+    /* The sidebar's blur makes it its own stacking layer; keep the card above it. */
+    z-index: 5 !important;
+}
+
+/* Content: chat, threads, member list, Friends, all in one calm pane. */
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="base_"], [class*=" base_"]) > :is([class^="content_"], [class*=" content_"]) > :is([class^="page_"], [class*=" page_"]) {
+    margin: 0 var(--ig-gap) var(--ig-gap) 0;
+    border-radius: var(--ig-r-pane);
+    overflow: hidden;
+    background: var(--ig-content) !important;
+    box-shadow: var(--ig-edge), var(--ig-lift);
+}
+
+/* Inside the content pane, sub-panes are separated by hairlines only. */
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="membersWrap_"], [class*=" membersWrap_"]),
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="nowPlayingColumn_"], [class*=" nowPlayingColumn_"]) {
+    background: transparent !important;
+    box-shadow: inset 1px 0 0 var(--ig-hairline);
+}
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="members_"], [class*=" members_"]),
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="member_"], [class*=" member_"]) {
+    background: transparent !important;
+}
+
+/* The pane header (channel name, toolbar): no fill of its own, a hairline underneath. */
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="page_"], [class*=" page_"]) :is(section[class^="title_"], section[class*=" title_"], [class^="upperContainer_"], [class*=" upperContainer_"]) {
+    background: transparent !important;
+    box-shadow: inset 0 -1px 0 var(--ig-hairline) !important;
+    border: none !important;
+}
+
+/* ============================================================== list rows */
+
+/* Channels, DMs and members: rounded rows with a neutral selection fill, inset from the edge. */
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="sidebarList_"], [class*=" sidebarList_"]) :is([class^="link_"], [class*=" link_"], [class^="interactive_"], [class*=" interactive_"]),
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="membersWrap_"], [class*=" membersWrap_"]) :is([class^="container_"], [class*=" container_"])[class*="interactive"] {
+    border-radius: var(--ig-r-row);
+}
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="sidebarList_"], [class*=" sidebarList_"]) :is([class*="modeSelected_"], [class*="selected_"]) :is([class^="link_"], [class*=" link_"]),
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="sidebarList_"], [class*=" sidebarList_"]) [class*="interactiveSelected_"] {
+    background: var(--ig-selected) !important;
+}
+
+/* =============================================================== composer */
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="channelTextArea_"], [class*=" channelTextArea_"]) :is([class^="scrollableContainer_"], [class*=" scrollableContainer_"]) {
+    border-radius: var(--ig-r-control);
+    background: var(--ig-fill) !important;
+    box-shadow: inset 0 0 0 1px var(--ig-hairline);
+    transition: box-shadow 0.15s ease;
+}
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="channelTextArea_"], [class*=" channelTextArea_"]):focus-within :is([class^="scrollableContainer_"], [class*=" scrollableContainer_"]) {
+    box-shadow: inset 0 0 0 1px var(--ig-hairline-strong);
+}
+
+/* ============================================================== controls */
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="searchBar_"], [class*=" searchBar_"]) {
+    border-radius: var(--ig-r-row) !important;
+    background: var(--ig-fill) !important;
+    box-shadow: inset 0 0 0 1px var(--ig-hairline);
+}
+
+/* ======================================= windows (settings, dialogs, sheets) */
+/* Discord stacks four half-clear layers in a window. One frosted layer instead, inner layers clear. */
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="modal_"], [class*=" modal_"]) {
+    background: var(--ig-window) !important;
+    -webkit-backdrop-filter: var(--ig-material);
+    backdrop-filter: var(--ig-material);
+    box-shadow: var(--ig-edge), var(--ig-window-shadow) !important;
+    border: none !important;
+}
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="modal_"], [class*=" modal_"]) :is(
+    [class^="modalContent_"], [class*=" modalContent_"],
+    [class^="modalContentInner_"], [class*=" modalContentInner_"],
+    [class^="content_"], [class*=" content_"]
+) {
+    background: transparent !important;
+}
+
+/* Settings source list: a faint well with a hairline edge, like a macOS settings window. */
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="modal_"], [class*=" modal_"]) :is([class^="sidebar_"], [class*=" sidebar_"]) {
+    background: var(--ig-well) !important;
+    box-shadow: inset -1px 0 0 var(--ig-hairline);
+}
+
+/* Dimmed backdrop behind windows: quieter and slightly blurred. */
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="backdrop_"], [class*=" backdrop_"]) {
+    background: var(--ig-scrim) !important;
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+}
+
+/* ======================================================= floating surfaces */
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is(
+    [class^="menu_"], [class*=" menu_"],
+    [class^="popout_"], [class*=" popout_"],
+    .user-profile-popout
+) {
+    border-radius: var(--ig-r-float) !important;
+    background: var(--ig-menu) !important;
+    -webkit-backdrop-filter: var(--ig-material);
+    backdrop-filter: var(--ig-material);
+    box-shadow: var(--ig-edge), var(--ig-float-shadow) !important;
+    border: none !important;
+}
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="menu_"], [class*=" menu_"]) {
+    padding: 5px !important;
+}
+
+/* Menu rows: compact, rounded, and the system accent on hover, exactly as macOS menus behave. */
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="menu_"], [class*=" menu_"]) :is([class^="item_"], [class*=" item_"]) {
+    border-radius: var(--ig-r-item);
+    margin: 0;
+}
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="menu_"], [class*=" menu_"]) :is([class^="item_"], [class*=" item_"])[class*="focused_"]:not([class*="colorDanger_"]) {
+    background: var(--ig-accent) !important;
+    color: var(--ig-on-accent) !important;
+}
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="menu_"], [class*=" menu_"]) :is([class^="item_"], [class*=" item_"])[class*="focused_"]:not([class*="colorDanger_"]) * {
+    color: inherit !important;
+}
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="menu_"], [class*=" menu_"]) :is([class^="separator_"], [class*=" separator_"]) {
+    margin: 4px 7px !important;
+    border-color: var(--ig-hairline) !important;
+    background: var(--ig-hairline) !important;
+}
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="tooltip_"], [class*=" tooltip_"]) {
+    border-radius: var(--ig-r-row) !important;
+    background: var(--ig-tooltip) !important;
+    -webkit-backdrop-filter: var(--ig-material);
+    backdrop-filter: var(--ig-material);
+    box-shadow: var(--ig-edge), var(--ig-float-shadow) !important;
+}
+
+html:is(.theme-dark, .theme-darker, .theme-midnight) :is([class^="tooltipPointer_"], [class*=" tooltipPointer_"], [class^="tooltipPointerBg_"], [class*=" tooltipPointerBg_"]) {
+    display: none !important;
+}
+
+/* Refraction: a slight lens bend on small floating glass (SVG filter injected by iDiscord). */
+html[data-idiscord-refraction="on"]:is(.theme-dark, .theme-darker, .theme-midnight) :is(
+    [class^="menu_"], [class*=" menu_"],
+    [class^="popout_"], [class*=" popout_"],
+    .user-profile-popout
+) {
+    -webkit-backdrop-filter: url(#idiscord-refract) var(--ig-material);
+    backdrop-filter: url(#idiscord-refract) var(--ig-material);
+}
+
+/* ============================================================ performance */
+/* Balanced (iDiscord > Performance): the big surfaces drop their blur. Over a smooth wallpaper the
+   sidebar looks nearly the same unblurred, and blur on large areas is what costs the GPU most.
+   Surfaces that sit over busy content (account card, windows) switch to solid fills instead.
+   Menus and tooltips keep their blur; they're small and short-lived. */
+html[data-idiscord-perf="balanced"]:is(.theme-dark, .theme-darker, .theme-midnight),
+html[data-idiscord-perf="balanced"]:is(.theme-dark, .theme-darker, .theme-midnight) :is(.theme-dark, .theme-darker, .theme-midnight) {
+    --ig-panel: #2a2b31 !important;
+    --ig-window: #1e1f24 !important;
+}
+
+html[data-idiscord-perf="balanced"]:is(.theme-dark, .theme-darker, .theme-midnight) :is(
+    :is([class^="base_"], [class*=" base_"]) > :is([class^="content_"], [class*=" content_"]) > :is([class^="sidebar_"], [class*=" sidebar_"]),
+    [class^="panels_"], [class*=" panels_"],
+    [class^="modal_"], [class*=" modal_"],
+    [class^="backdrop_"], [class*=" backdrop_"]
+) {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
+
+/* =========================================================== accessibility */
+
+html[data-idiscord-transparency="reduced"] *,
+html[data-idiscord-transparency="reduced"] *::before,
+html[data-idiscord-transparency="reduced"] *::after {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+    html:is(.theme-dark, .theme-darker, .theme-midnight) * {
+        -webkit-backdrop-filter: none !important;
+        backdrop-filter: none !important;
+    }
+}
