@@ -23,7 +23,10 @@ jobs:
 
       - name: Read version
         id: version
-        run: echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          echo "number=$v" >> "$GITHUB_OUTPUT"
 
       - name: Skip if already released
         id: check
@@ -53,6 +56,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${{ steps.version.outputs.tag }}" dist/idiscord-update.json \
-            --title "iDiscord ${{ steps.version.outputs.tag }}" \
+            --title "iDiscord ${{ steps.version.outputs.number }}" \
             --notes-file RELEASE_NOTES.md \
             --target "${{ github.sha }}"
