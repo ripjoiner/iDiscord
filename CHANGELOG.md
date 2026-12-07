@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+- Restart Discord button after an update.
+- Release notes in the Updates section show as a clean list.
+
 ## 0.3.0
 - Live-event plugins (Message Logger, Ghost Ping Alerts, Keyword Alerts, Mention Log, friend, voice and reaction alerts, Custom Rich Presence) now connect to Discord's event system.
 - The automatic performance level measures only while Discord is idle and uses the median of three samples.

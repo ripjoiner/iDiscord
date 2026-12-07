@@ -1,4 +1,2 @@
-- **Live-event plugins work:** Message Logger, Ghost Ping Alerts, Keyword Alerts, Mention Log, friend and voice alerts, Reaction Alerts and Custom Rich Presence now connect to Discord. iDiscord had been mistaking one of Discord's placeholder objects for its event system.
-- **Fairer automatic performance level:** it waits until Discord has settled and measures three times while you're not using it, so a busy moment no longer switches you to Light.
-- **Cleaner settings:** a simpler Plugins page header with live counts, and a new About page with your version, links, and one-click access to your iDiscord folder and log.
-- **Open source:** iDiscord is now licensed under GPL-3.0, with a contributing guide, security policy and issue forms.
+- **Restart Discord** button after an update, so you don't have to quit from the tray.
+- **Readable release notes** in iDiscord's Updates section, as a clean list.

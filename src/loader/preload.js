@@ -322,6 +322,8 @@ contextBridge.exposeInMainWorld("iDiscordNative", {
     installPlugin: (name, source, hash) => installPlugin(name, source, hash),
     removePlugin: file => removePlugin(file),
     resetData: () => resetData(),
+    // Restarts Discord (used after an update). Handled by the loader in the main process.
+    relaunch: () => { try { require("electron").ipcRenderer.send("idiscord:relaunch"); } catch (_) {} },
     // Opens iDiscord's own folder or log in Explorer. Only these two places, nothing else.
     openPath: which => {
         try {

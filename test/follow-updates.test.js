@@ -18,6 +18,10 @@ Object.defineProperty(process, "resourcesPath", { value: path.join(root, "app-1.
 
 const quitHandlers = [];
 require("electron").app.on = (ev, fn) => { if (ev === "will-quit") quitHandlers.push(fn); };
+const ipc = {}, calls = [];
+require("electron").ipcMain = { on: (ch, fn) => { ipc[ch] = fn; } };
+require("electron").app.relaunch = () => calls.push("relaunch");
+require("electron").app.exit = code => calls.push("exit " + code);
 require("../src/loader/loader.js");
 
 const r = v => path.join(root, v, "resources");
@@ -37,4 +41,8 @@ assert.strictEqual(fs.readFileSync(path.join(r("app-1.0.1395"), "_app.asar"), "u
 fs.writeFileSync(path.join(r("app-1.0.1397"), "app.asar"), "DISCORD-1397");
 quitHandlers[0]();
 assert.ok(isShimAsar(fs.readFileSync(path.join(r("app-1.0.1397"), "app.asar"))), "picked up at quit");
-console.log("follow updates (app.asar shim, other mods, half-installed, at quit, idempotent): OK");
+// "Restart Discord" after an update: the settings page asks the main process to relaunch.
+assert.deepStrictEqual(Object.keys(ipc), ["idiscord:relaunch"], "only the one message is handled");
+ipc["idiscord:relaunch"]();
+assert.deepStrictEqual(calls, ["relaunch", "exit 0"]);
+console.log("follow updates (app.asar shim, other mods, half-installed, at quit, idempotent, restart): OK");

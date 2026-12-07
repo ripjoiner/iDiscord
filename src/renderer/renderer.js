@@ -746,6 +746,10 @@
         ".idc-log-meta{font-size:12px;color:var(--text-muted,#949ba4);margin-bottom:3px}",
         ".idc-log-text{font-size:14px;color:var(--text-default,#dbdee1);white-space:pre-wrap;word-break:break-word}",
 
+        ".idc-notes{margin:8px 0 0;padding:0 0 0 18px;color:var(--text-muted,#949ba4);font-size:13px;line-height:1.5}",
+        ".idc-notes li{margin:0 0 6px}",
+        ".idc-notes p{margin:0 0 6px}",
+        ".idc-notes code{font-family:var(--font-code,monospace);font-size:12px;padding:1px 4px;border-radius:4px;background:rgba(255,255,255,.07)}",
         /* about */
         ".idc-hero{display:flex;align-items:center;gap:14px;padding:16px;border-radius:14px;margin-bottom:6px;background:var(--ig-fill,rgba(255,255,255,.04));box-shadow:inset 0 0 0 1px var(--ig-hairline,rgba(255,255,255,.07))}",
         ".idc-hero-mark{width:52px;height:52px;border-radius:13px;display:grid;place-items:center;flex-shrink:0;color:#fff;",
@@ -1752,11 +1756,30 @@
                 h(Heading, null, "Updates"),
                 h(Group, null,
                     h(Row, { title: NAME + " " + (version || ""), description: status, control: action }),
-                    info && info.available && info.notes ? h("div", { className: "idc-row idc-row-stack" },
-                        h("div", { className: "idc-row-title" }, "What's new"),
-                        h("div", { className: "idc-row-desc", style: { whiteSpace: "pre-wrap" } }, info.notes)) : null,
+                    u.installed && native && native.relaunch ? h(Row, { title: "Restart to finish", description: "Discord closes and opens again with the new version.",
+                        control: h(Button, { onClick: function () { native.relaunch(); } }, "Restart Discord") }) : null,
+                    info && info.available && info.notes && !u.installed ? h("div", { className: "idc-row idc-row-stack", style: { textAlign: "left" } },
+                        h("div", { className: "idc-row-title" }, "What's new in " + info.latest),
+                        h(Notes, { text: info.notes })) : null,
                     h(Row, { title: "Check automatically", description: "Looks for a new version a few times a day and lets you know. Nothing installs without you.",
                         control: h(Toggle, { checked: settings.autoUpdate !== false, label: "Check automatically", onChange: function (v) { store.set("autoUpdate", v); tick[1](); } }) })));
+        }
+
+        // Release notes: "- " lines become bullets; **bold** and `code` are rendered, nothing else.
+        function inlineMd(text) {
+            return String(text).split(/(\*\*[^*]+\*\*|`[^`]+`)/).map(function (part, i) {
+                if (/^\*\*[^*]+\*\*$/.test(part)) return h("strong", { key: i, style: { color: "var(--header-primary,#f2f3f5)", fontWeight: 600 } }, part.slice(2, -2));
+                if (/^`[^`]+`$/.test(part)) return h("code", { key: i }, part.slice(1, -1));
+                return part;
+            });
+        }
+        function Notes(props) {
+            var lines = String(props.text || "").split(/\r?\n/).filter(function (l) { return l.trim(); });
+            var bullets = lines.filter(function (l) { return /^\s*[-*]\s+/.test(l); });
+            if (bullets.length === lines.length) {
+                return h("ul", { className: "idc-notes" }, lines.map(function (l, i) { return h("li", { key: i }, inlineMd(l.replace(/^\s*[-*]\s+/, ""))); }));
+            }
+            return h("div", { className: "idc-notes" }, lines.map(function (l, i) { return h("p", { key: i }, inlineMd(l.replace(/^#+\s*/, ""))); }));
         }
 
         function BackupGroup() {

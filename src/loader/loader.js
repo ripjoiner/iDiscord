@@ -154,3 +154,17 @@ try {
 } catch (err) {
     log(`update following not started: ${err && err.message}`);
 }
+
+// Restart Discord when the settings page asks (after an update). Only this one message is handled.
+try {
+    const { app, ipcMain } = require("electron");
+    if (ipcMain && ipcMain.on) {
+        ipcMain.on("idiscord:relaunch", () => {
+            log("restarting Discord after an update");
+            app.relaunch();
+            app.exit(0);
+        });
+    }
+} catch (err) {
+    log(`restart handler not installed: ${err && err.message}`);
+}
