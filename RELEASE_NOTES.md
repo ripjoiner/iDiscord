@@ -1,0 +1,1 @@
+- **Updates are more reliable:** if GitHub's API is busy or limits requests, iDiscord checks GitHub's website instead, so updates still arrive.

@@ -1,0 +1,58 @@
+# Publishes a GitHub release whenever package.json has a version that hasn't been released yet.
+# The release carries idiscord-update.json, which iDiscord's in-app updater downloads.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json, RELEASE_NOTES.md]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Read version
+        id: version
+        run: echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Skip if already released
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.version.outputs.tag }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "${{ steps.version.outputs.tag }} is already released."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
+      - name: Build update file
+        if: steps.check.outputs.exists == 'false'
+        run: node tools/release.js
+
+      - name: Publish release
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" dist/idiscord-update.json \
+            --title "iDiscord ${{ steps.version.outputs.tag }}" \
+            --notes-file RELEASE_NOTES.md \
+            --target "${{ github.sha }}"
