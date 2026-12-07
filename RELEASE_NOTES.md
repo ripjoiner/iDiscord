@@ -1,1 +1,2 @@
-- **Updates are more reliable:** if GitHub's API is busy or limits requests, iDiscord checks GitHub's website instead, so updates still arrive.
+- **Survives Discord updates:** when Discord installs an update, iDiscord now installs itself into the new version automatically, so it no longer disappears after Discord restarts.
+- **Updates are more reliable:** if GitHub's API is busy or limits requests, iDiscord checks GitHub's website instead.

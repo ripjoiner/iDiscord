@@ -88,8 +88,11 @@ try {
     try { console.error("[iDiscord] loader failed:", err); } catch (_) {}
 }
 
-// 2) Hand off to Discord's real app.
-const asarPath = path.join(__dirname, "..", "_app.asar");
+// 2) Hand off to Discord's real app: _app.asar when the installer moved it aside, otherwise
+//    app.asar itself (Electron loads this "app" folder first, so it doesn't need moving).
+const fs = require("fs");
+const moved = path.join(__dirname, "..", "_app.asar");
+const asarPath = fs.existsSync(moved) ? moved : path.join(__dirname, "..", "app.asar");
 const pkg = require(path.join(asarPath, "package.json"));
 require.main.filename = path.join(asarPath, pkg.main);
 electron.app.setAppPath(asarPath);
