@@ -226,24 +226,44 @@
         requestAnimationFrame(tick);
     }
 
-    var perfChecked = false;
+    // Automatic level: measured fairly. Discord is busiest while it starts and while you click
+    // around, so it waits until things settle, samples only while the window is visible, focused
+    // and idle, and decides on the median of three samples, so one busy moment can't downgrade you.
+    var perfChecked = false, lastInput = 0;
+    function noteInput() { lastInput = Date.now(); }
+    function quietNow() {
+        return !document.hidden && (typeof document.hasFocus !== "function" || document.hasFocus()) && Date.now() - lastInput > 3000;
+    }
+    function median(list) { var s = list.slice().sort(function (a, b) { return a - b; }); return s[Math.floor(s.length / 2)]; }
     function checkSmoothness() {
-        if (perfChecked || typeof document === "undefined" || document.hidden) return;
+        if (perfChecked || typeof document === "undefined") return;
         perfChecked = true;
-        sampleFrames(3000, function (r) {
-            if (!r) return;
-            log("performance: " + r.fps + " fps, " + r.slowFrames + " hitches in 3 s at level " + perfLevel());
+        var samples = [], tries = 0;
+        function next() {
+            if (samples.length >= 3 || tries > 40) return decide();
+            tries++;
+            if (!quietNow()) { setTimeout(next, 5000); return; }
+            sampleFrames(2000, function (r) {
+                if (r && quietNow()) samples.push(r.fps);
+                setTimeout(next, samples.length ? 15000 : 1000);
+            });
+        }
+        function decide() {
+            if (samples.length < 3) { log("performance: not enough quiet time to measure; level unchanged"); return; }
+            var fps = median(samples);
+            log("performance: " + samples.join(", ") + " fps while idle (median " + fps + ") at level " + perfLevel());
             if ((store.all().perfMode || "auto") !== "auto") return;
-            var next = null;
-            if (r.fps < 25 && autoLevel !== "light") next = "light";
-            else if (r.fps < 45 && autoLevel === "quality") next = "balanced";
-            if (next) {
-                autoLevel = next;
-                autoReason = "Stepped down after measuring " + r.fps + " frames per second.";
-                log("performance: auto level now " + next);
+            var nextLevel = null;
+            if (fps < 25 && autoLevel !== "light") nextLevel = "light";
+            else if (fps < 45 && autoLevel === "quality") nextLevel = "balanced";
+            if (nextLevel) {
+                autoLevel = nextLevel;
+                autoReason = "Stepped down after measuring " + fps + " frames per second while Discord was idle.";
+                log("performance: auto level now " + nextLevel);
                 applyAppearance();
             }
-        });
+        }
+        next();
     }
 
     var perfListeners = false;
@@ -265,7 +285,8 @@
             window.addEventListener("focus", setBackground);
             document.addEventListener("visibilitychange", setBackground);
             if (typeof setTimeout === "function") {
-                var t = setTimeout(checkSmoothness, 20000);
+                ["keydown", "mousedown", "wheel", "pointermove"].forEach(function (t) { window.addEventListener(t, noteInput, { capture: true, passive: true }); });
+            var t = setTimeout(checkSmoothness, 45000);
                 if (t && t.unref) t.unref();
             }
         }
@@ -713,8 +734,9 @@
         "textarea.idc-input{width:100%;height:auto;min-height:96px;padding:8px 10px;resize:vertical;font-family:var(--font-code,monospace);line-height:1.45}",
         "select.idc-input{width:auto;cursor:pointer}",
         ".idc-row-stack{flex-direction:column;align-items:stretch}",
-        ".idc-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}",
-        ".idc-chip{height:28px;padding:0 12px;border:0;border-radius:14px;cursor:pointer;font:inherit;font-size:13px;color:var(--interactive-normal,#b5bac1);",
+        ".idc-summary{color:var(--text-muted,#949ba4);font-size:13px;margin:0 2px 12px}",
+        ".idc-chips{display:flex;flex-wrap:wrap;gap:5px;margin:2px 0 16px}",
+        ".idc-chip{height:26px;padding:0 10px;border:0;border-radius:13px;cursor:pointer;font:inherit;font-size:12.5px;color:var(--interactive-normal,#b5bac1);",
         "background:var(--ig-fill,rgba(255,255,255,.05));box-shadow:inset 0 0 0 1px var(--ig-hairline,rgba(255,255,255,.07));transition:background .12s,color .12s}",
         ".idc-chip:hover{color:var(--interactive-hover,#f2f3f5)}",
         ".idc-chip[aria-pressed=true]{background:var(--ig-accent,#0a84ff);color:#fff;box-shadow:none}",
@@ -723,6 +745,17 @@
         ".idc-log-item{padding:10px 12px;border-radius:10px;background:var(--ig-fill,rgba(255,255,255,.04));box-shadow:inset 0 0 0 1px var(--ig-hairline,rgba(255,255,255,.07))}",
         ".idc-log-meta{font-size:12px;color:var(--text-muted,#949ba4);margin-bottom:3px}",
         ".idc-log-text{font-size:14px;color:var(--text-default,#dbdee1);white-space:pre-wrap;word-break:break-word}",
+
+        /* about */
+        ".idc-hero{display:flex;align-items:center;gap:14px;padding:16px;border-radius:14px;margin-bottom:6px;background:var(--ig-fill,rgba(255,255,255,.04));box-shadow:inset 0 0 0 1px var(--ig-hairline,rgba(255,255,255,.07))}",
+        ".idc-hero-mark{width:52px;height:52px;border-radius:13px;display:grid;place-items:center;flex-shrink:0;color:#fff;",
+        "background:linear-gradient(160deg,var(--ig-accent,#0a84ff),color-mix(in srgb,var(--ig-accent,#0a84ff) 55%,#5e5ce6));box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 4px 14px rgba(0,0,0,.3)}",
+        ".idc-hero-mark svg circle{stroke:transparent!important}",
+        ".idc-hero-name{font-size:20px;font-weight:600;color:var(--header-primary,#f2f3f5);letter-spacing:-.01em}",
+        ".idc-hero-sub{font-size:13px;color:var(--text-muted,#949ba4);margin-top:2px}",
+        ".idc-hero-actions{margin-left:auto;display:flex;gap:8px;flex-shrink:0}",
+        ".idc-value{color:var(--text-muted,#949ba4);font-size:13px;text-align:right;word-break:break-all;max-width:60%;font-variant-numeric:tabular-nums}",
+        ".idc-legal{color:var(--text-muted,#949ba4);font-size:12px;line-height:1.5;margin:22px 4px 4px;opacity:.8}",
 
         /* grouped lists, as in macOS System Settings */
         ".idc-heading{color:var(--text-muted,#949ba4);font-size:13px;font-weight:600;margin:24px 0 8px 4px}",
@@ -744,7 +777,7 @@
         ".idc-label{color:var(--text-muted,#949ba4);font-size:13px;font-weight:600;margin:0 0 8px 4px}",
         ".idc-intro{padding:14px 16px;margin-bottom:20px;border-radius:12px;line-height:1.45;color:var(--text-default,#dbdee1);",
         "background:rgba(255,255,255,.04);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07)}",
-        ".idc-filters{display:flex;gap:10px;margin-bottom:20px}",
+        ".idc-filters{display:flex;gap:10px;margin-bottom:10px}",
         ".idc-search{flex:1;min-width:0;height:38px;padding:0 12px;border:0;outline:0;border-radius:10px;font:inherit;",
         "color:var(--header-primary,#f2f3f5);background:var(--ig-fill,rgba(0,0,0,.22));box-shadow:inset 0 0 0 1px var(--ig-hairline,rgba(255,255,255,.07));transition:box-shadow .15s}",
         ".idc-search::placeholder{color:var(--text-muted,#949ba4)}",
@@ -850,12 +883,16 @@
             dispatcher = findExports(function (e) {
                 // Discord's dispatcher: dispatch + subscribe/unsubscribe, plus its subscription table or
                 // isDispatching. (Not "register": recent builds don't have it.)
-                return e && typeof e.dispatch === "function" && typeof e.subscribe === "function" &&
+                // Discord's lazy placeholder objects answer yes to every property, so first make sure
+                // a property that can't exist really is missing.
+                if (!e || typeof e !== "object" || e["__idiscordNoSuchKey" + Math.random().toString(36).slice(2)] !== undefined) return false;
+                return typeof e.dispatch === "function" && typeof e.subscribe === "function" &&
                     typeof e.unsubscribe === "function" &&
                     (typeof e.isDispatching === "function" || (e._subscriptions && typeof e._subscriptions === "object"));
             }, true) || null;
-        } catch (_) { dispatcher = null; }
-        if (dispatcher && !dispatcher.__idiscordWrapped) {
+        } catch (e) { dispatcher = null; log("flux: lookup failed: " + (e && e.message)); }
+        if (dispatcher && !Object.prototype.hasOwnProperty.call(dispatcher, "__idiscordWrapped")) {
+            log("flux: found Discord's event bus, connecting");
             var orig = dispatcher.dispatch;
             dispatcher.dispatch = function (action) {
                 if (action && fluxBefore.length) {
@@ -879,13 +916,33 @@
     function whenDispatcher() {
         if (getDispatcher() || fluxWaiting) return;
         fluxWaiting = true;
+        log("flux: waiting for Discord's event bus");
         var tries = 0;
         var timer = setInterval(function () {
+          try {
             if (getDispatcher()) { clearInterval(timer); fluxWaiting = false; return; }
+            if (tries === 8) {
+                // Not found yet: list anything that looks like an event bus, to see what changed.
+                var seen = 0;
+                findExports(function (e) {
+                    if (seen < 6 && e && typeof e.dispatch === "function") {
+                        seen++;
+                        var keys = [], o = e;
+                        for (var d = 0; o && d < 3; d++, o = Object.getPrototypeOf(o)) keys = keys.concat(Object.getOwnPropertyNames(o));
+                        log("flux: candidate with dispatch(): " + keys.filter(function (k, i) { return keys.indexOf(k) === i && k !== "constructor"; }).slice(0, 40).join(","));
+                    }
+                    return false;
+                }, true);
+                if (!seen) log("flux: nothing with dispatch() in Discord's modules yet");
+            }
             if (++tries > 90) {
                 clearInterval(timer); fluxWaiting = false;
                 log("flux dispatcher NOT found after 90 s; plugins that listen to live events won't work");
             }
+          } catch (e) {
+            log("flux: check crashed: " + (e && e.stack ? String(e.stack).slice(0, 400) : e));
+            if (++tries > 90) { clearInterval(timer); fluxWaiting = false; }
+          }
         }, 1000);
     }
 
@@ -2069,12 +2126,9 @@
             function refresh() { tick[1](); }
 
             return h("div", { className: "idc-plugins" },
-                h("div", { className: "idc-intro" },
-                    h("div", { className: "idc-label" }, "Plugin management"),
-                    h("div", null, "Use the gear to change a plugin's settings, or the info icon to learn what it does."),
-                    !store.all().enabled ? h("div", { style: { marginTop: 6 } }, "Plugins are off because " + NAME + " is switched off on the " + NAME + " page.") : null
-                ),
-                h("div", { className: "idc-label" }, "Filters"),
+                h("div", { className: "idc-summary" },
+                    all.length + " plugins, " + all.filter(function (d) { return isPluginEnabled(d.name); }).length + " on. Click a plugin's name or the gear for its settings."),
+                !store.all().enabled ? h(Note, null, "Plugins are paused because " + NAME + " is switched off on the " + NAME + " page.") : null,
                 h("div", { className: "idc-filters" },
                     h("input", {
                         className: "idc-search", type: "search", placeholder: "Search for a plugin...", "aria-label": "Search plugins",
@@ -2087,7 +2141,6 @@
                     return h("button", { key: c, type: "button", className: "idc-chip", "aria-pressed": cat[0] === c, onClick: function () { cat[1](c); } },
                         c, " ", h("span", { className: "idc-count" }, n));
                 })),
-                h("div", { className: "idc-label" }, "Plugins"),
                 list.length
                     ? h("div", { className: "idc-grid" }, list.map(function (def) {
                         return h(PluginCard, { key: def.name, def: def, onChange: refresh, onOpen: openDef[1] });
@@ -2104,24 +2157,46 @@
             try { versions = (native && native.getVersions && native.getVersions()) || {}; } catch (_) {}
             var paths = (native && native.paths) || {};
             var build = (window.GLOBAL_ENV && window.GLOBAL_ENV.BUILD_NUMBER) || "unknown";
-            function info(label, value) {
-                return h(Row, { key: label, title: label, control: h("div", { style: { color: C.muted, fontSize: 14, textAlign: "right", wordBreak: "break-all", maxWidth: "60%" } }, String(value)) });
+            var dev = !!store.all().developerMode;
+            var REPO_URL = "https://github.com/ripjoiner/iDiscord";
+            function value(v) { return h("div", { className: "idc-value" }, String(v)); }
+            function open(url) { try { window.open(url, "_blank"); } catch (_) {} }
+            function openFolder(which) {
+                if (native && native.openPath) { var err = native.openPath(which); if (err) diagMsg[1](err); }
             }
+            var plugins = pluginOrder.length, on = pluginOrder.filter(function (n) { return isPluginEnabled(n); }).length;
             return h("div", { style: { color: C.text } },
-                h(Heading, null, "Environment"),
-                info("Discord build", build),
-                info("Electron", versions.electron || "unknown"),
-                info("Chromium", versions.chrome || "unknown"),
-                h(Heading, null, NAME),
-                info("Settings page hook", state.patchedModules > 0 ? "applied (" + state.patchedModules + " module)" : "not applied"),
-                info("Settings file", paths.settings || "unknown"),
-                info("Log file", paths.log || "unknown"),
+                h("div", { className: "idc-hero" },
+                    h("div", { className: "idc-hero-mark", "aria-hidden": true }, h(Icon, { width: 28 })),
+                    h("div", null,
+                        h("div", { className: "idc-hero-name" }, NAME),
+                        h("div", { className: "idc-hero-sub" }, "Version " + (versions.idiscord || "unknown") + (inSafeMode ? " \u00b7 safe mode" : "") + " \u00b7 " + on + " of " + plugins + " plugins on")),
+                    h("div", { className: "idc-hero-actions" },
+                        h(Button, { onClick: function () { open(REPO_URL); } }, "GitHub"),
+                        h(Button, { onClick: function () { open(REPO_URL + "/issues/new/choose"); } }, "Report a problem"))),
+
+                h(Heading, null, "Versions"),
+                h(Group, null,
+                    h(Row, { title: NAME, control: value(versions.idiscord || "unknown") }),
+                    h(Row, { title: "Discord build", control: value(build) }),
+                    h(Row, { title: "Electron", control: value(versions.electron || "unknown") }),
+                    h(Row, { title: "Chromium", control: value(versions.chrome || "unknown") })),
+
+                h(Heading, null, "Your files"),
+                h(Group, null,
+                    h(Row, { title: NAME + " folder", description: "Your settings, imported themes and community plugins. Nothing is stored anywhere else.",
+                        control: h(Button, { onClick: function () { openFolder("data"); } }, "Open") }),
+                    h(Row, { title: "Log", description: "What " + NAME + " did this session and any problems it hit. Attach it when you report a problem.",
+                        control: h(Button, { onClick: function () { openFolder("log"); } }, "Open") })),
+
                 h(Heading, null, "Troubleshooting"),
-                h(Row, {
-                    title: "Write diagnostics to the log",
-                    description: diagMsg[0] || "Adds a list of Discord's internal data stores and the code areas plugins care about to the log file. Nothing is sent anywhere.",
-                    control: h(Button, { onClick: function () { diagMsg[1](writeDiagnostics()); } }, "Write")
-                })
+                h(Group, null,
+                    h(Row, { title: "Write diagnostics to the log", description: diagMsg[0] || "Adds details about this Discord build to the log, to help fix a problem. Nothing is sent anywhere.",
+                        control: h(Button, { onClick: function () { diagMsg[1](writeDiagnostics()); } }, "Write") }),
+                    dev ? h(Row, { title: "Settings page hook", description: "Developer detail.", control: value(state.patchedModules > 0 ? "applied (" + state.patchedModules + ")" : "not applied") }) : null,
+                    dev ? h(Row, { title: "Settings file", description: "Developer detail.", control: value(paths.settings || "unknown") }) : null),
+
+                h("div", { className: "idc-legal" }, NAME + " is free software under the GPL-3.0 license. It isn't made by or affiliated with Discord. Modifying the Discord client is against Discord's Terms of Service; use it at your own risk.")
             );
         }
 
@@ -2276,7 +2351,7 @@
                         if (hash !== String(item.sha256).toLowerCase()) throw new Error(item.name + " doesn't match the marketplace's checksum, so it wasn't installed.");
                         if (kind === "theme") { native.installTheme(item.file, source); reloadThemes(); return "Installed " + item.name + ". Choose it in Appearance."; }
                         native.installPlugin(item.file, source, hash);
-                        return "Installed " + item.name + ". Allow it below to turn it on.";
+                        return "Installed " + item.name + ". Allow it under Community plugins to turn it on.";
                     });
                 }).then(function (m) { marketMsg[1](m); tick[1](); }, function (e) { marketMsg[1]((e && e.message) || "Install failed."); });
             }
@@ -2303,7 +2378,7 @@
                     h(Row, { title: "Install from a file", description: msg[0] || "Adds a plugin file to " + ((native && native.paths && native.paths.userPlugins) || "your iDiscord folder") + ".",
                         control: h(Button, { onClick: function () {
                             pickFile(".js,text/javascript", function (source, name) {
-                                try { native.installPlugin(name, source); msg[1]("Installed " + name + ". Allow it above to turn it on."); tick[1](); }
+                                try { native.installPlugin(name, source); msg[1]("Installed " + name + ". Allow it in the list above to turn it on."); tick[1](); }
                                 catch (e) { msg[1]((e && e.message) || "Couldn't install that file."); }
                             });
                         } }, "Choose file") })),

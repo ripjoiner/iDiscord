@@ -1,0 +1,16 @@
+name: Suggest a feature or plugin
+description: An idea to make iDiscord better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What should iDiscord do, and what problem does it solve for you?
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Anything similar elsewhere?
+      description: A plugin in another client mod, a screenshot, or a link.

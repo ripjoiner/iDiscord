@@ -66,7 +66,9 @@ const fakeStores = [
     store("VoiceStateStore", { getVoiceStateForUser: () => null })
 ];
 const fakeWreq = function () {};
-fakeWreq.c = { 1: { exports: React }, 2: { exports: { dispatcher } } };
+// Discord's lazy placeholders answer every property with a function; one sits before the real bus.
+const lazy = new Proxy({}, { get: (t, k) => (k === Symbol.toPrimitive ? undefined : function () {}) });
+fakeWreq.c = { 0: { exports: { lazy } }, 1: { exports: React }, 2: { exports: { dispatcher } } };
 fakeStores.forEach((s, i) => { fakeWreq.c[10 + i] = { exports: { default: s } }; });
 globalThis.webpackChunkdiscord_app = [];
 globalThis.webpackChunkdiscord_app.push = c => { if (c[2]) c[2](fakeWreq); return 0; };

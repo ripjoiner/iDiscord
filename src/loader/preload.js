@@ -321,7 +321,17 @@ contextBridge.exposeInMainWorld("iDiscordNative", {
     listCommunityPlugins: () => listCommunityPlugins(),
     installPlugin: (name, source, hash) => installPlugin(name, source, hash),
     removePlugin: file => removePlugin(file),
-    resetData: () => resetData()
+    resetData: () => resetData(),
+    // Opens iDiscord's own folder or log in Explorer. Only these two places, nothing else.
+    openPath: which => {
+        try {
+            const target = which === "log" ? logFile : which === "data" ? dataDir : null;
+            if (!target) return "Unknown place.";
+            fs.mkdirSync(dataDir, { recursive: true });
+            require("electron").shell.openPath(target);
+            return "";
+        } catch (err) { return "Couldn't open it: " + (err && err.message); }
+    }
 });
 
 // Run our renderer script inside the page, before Discord's own scripts start,

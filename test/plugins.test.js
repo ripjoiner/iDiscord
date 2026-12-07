@@ -134,7 +134,7 @@ const section = mod.buildLayout({ key: "$Root", buildLayout: () => [{ key: "bill
 const pluginsEntry = section.buildLayout().find(e => e.key === "idiscord_plugins");
 assert.strictEqual(pluginsEntry.useTitle(), "Plugins");
 const page = renderToString(React.createElement(pluginsEntry.buildLayout()[0].buildLayout()[0].buildLayout()[0].Component));
-for (const t of ["Plugin management", "Search for a plugin...", "Show All", "Platform Indicators", "Settings for Platform Indicators", "idc-grid", "idc-card"]) assert.ok(page.includes(t), "plugins page shows " + t);
+for (const t of ["plugins, ", "Search for a plugin...", "Show All", "Platform Indicators", "Settings for Platform Indicators", "idc-grid", "idc-card"]) assert.ok(page.includes(t), "plugins page shows " + t);
 assert.ok(page.includes('aria-checked="true"'), "card toggle shows on");
 assert.ok(!page.includes("Server member list"), "settings live in the window, not on the card");
 

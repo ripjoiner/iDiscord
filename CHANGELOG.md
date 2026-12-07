@@ -1,0 +1,29 @@
+# Changelog
+
+## 0.3.0
+- Live-event plugins (Message Logger, Ghost Ping Alerts, Keyword Alerts, Mention Log, friend, voice and reaction alerts, Custom Rich Presence) now connect to Discord's event system.
+- The automatic performance level measures only while Discord is idle and uses the median of three samples.
+- Redesigned Plugins page header and About page; open your iDiscord folder and log in one click.
+- Licensed under GPL-3.0. Added CONTRIBUTING, SECURITY and issue forms.
+
+## 0.2.4
+- Updates, the Marketplace, Translate and image downloads work inside Discord (they go through Node's network module instead of the page's fetch, which Discord blocks).
+
+## 0.2.3
+- Installs as `app.asar`, which Discord's newest builds require, and follows Discord's own updates automatically.
+- The installer upgrades older installs, and Uninstall restores Discord exactly.
+
+## 0.2.2
+- First version of following Discord's updates.
+
+## 0.2.1
+- Update checks fall back to GitHub's website when its API limits requests.
+
+## 0.2.0
+- One-click updates from GitHub releases, safe mode, settings import and export, theme import and export.
+- Community plugins and a Marketplace with checksums, approvals and permissions; developer guide.
+- View Icons, Character Counter, QuickCSS, Translate, Custom Rich Presence, Copy Raw Message, Bookmarks, Message Reminders, Confirm Before Sending.
+- iDiscord Installer.cmd.
+
+## 0.1.0
+- Liquid Glass, Midnight Glass and Daylight Glass themes; about 190 plugins; performance dashboard and levels.

@@ -1,8 +1,8 @@
 {
   "name": "idiscord",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "private": true,
-  "description": "iDiscord: a Discord client mod with macOS-style Liquid Glass themes (Windows).",
+  "description": "A calmer, faster Discord for Windows: Liquid Glass themes, about 200 plugins and performance controls.",
   "scripts": {
     "inject": "tsx src/injector/cli.ts install",
     "uninject": "tsx src/injector/cli.ts uninstall",
@@ -18,5 +18,11 @@
     "react-dom": "^18.3.1",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0"
-  }
+  },
+  "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ripjoiner/iDiscord.git"
+  },
+  "homepage": "https://github.com/ripjoiner/iDiscord"
 }

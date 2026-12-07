@@ -93,9 +93,14 @@ for (const text of ["Performance level", "Automatic", "Balanced", "Pause animati
     assert.ok(perfPage.includes(text), "performance page shows " + text);
 }
 const about = renderToString(React.createElement(pageOf(entries[4]).Component));
-for (const text of ["555555", "99.0.0", "123.4", "applied (2 module)", "C:\\fake\\settings.json"]) {
-    assert.ok(about.includes(text.replace(/\\/g, "\\")), "about page shows " + text);
+for (const text of ["555555", "99.0.0", "123.4", "Versions", "Your files", "Report a problem", "GPL-3.0"]) {
+    assert.ok(about.includes(text), "about page shows " + text);
 }
+assert.ok(!about.includes("applied (2)"), "developer details hidden by default");
+mod.store.set("developerMode", true);
+const aboutDev = renderToString(React.createElement(pageOf(entries[4]).Component));
+assert.ok(aboutDev.includes("applied (2)") && aboutDev.includes("settings.json"), "developer details with developer mode on");
+mod.store.set("developerMode", false);
 
 // --- settings persist, and switching the mod off removes the section
 mod.store.set("developerMode", true);
