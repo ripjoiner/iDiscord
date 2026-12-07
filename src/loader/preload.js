@@ -11,6 +11,164 @@ const dataDir = path.join(process.env.APPDATA || path.join(os.homedir(), ".confi
 const settingsFile = path.join(dataDir, "settings.json");
 const logFile = path.join(dataDir, "loader.log");
 const themesDir = path.join(__dirname, "..", "themes");
+const rootDir = process.env.IDISCORD_TEST_ROOT || path.resolve(__dirname, "..", "..");   // the iDiscord install folder
+const userThemesDir = path.join(dataDir, "themes");              // themes you import
+const userPluginsDir = path.join(dataDir, "plugins");            // community plugins you install
+const bootFile = path.join(dataDir, "boot.json");
+const REPO = "ripjoiner/iDiscord";
+
+// ---- Crash recovery -------------------------------------------------------------------------
+// Each start is marked unhealthy until the renderer reports it has run for a while. Two unhealthy
+// starts in a row (Discord crashing or freezing on startup) start the next one in safe mode:
+// no plugins, so a broken plugin can't keep Discord from opening. A healthy start clears it.
+let safeMode = false;
+try {
+    let boot = {};
+    try { boot = JSON.parse(fs.readFileSync(bootFile, "utf8")) || {}; } catch (_) {}
+    const failures = boot.healthy === false ? (boot.failures || 0) + 1 : 0;
+    safeMode = failures >= 2;
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(bootFile, JSON.stringify({ healthy: false, failures, startedAt: Date.now(), safeMode }));
+} catch (_) {}
+function markHealthy() {
+    try { fs.writeFileSync(bootFile, JSON.stringify({ healthy: true, failures: 0, startedAt: Date.now() })); } catch (_) {}
+}
+
+function readVersion() {
+    try { return JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8")).version || "0.0.0"; } catch (_) { return "0.0.0"; }
+}
+function newer(a, b) { // is version a newer than b
+    const pa = String(a).replace(/^v/, "").split(/[.-]/).map(n => parseInt(n, 10) || 0);
+    const pb = String(b).replace(/^v/, "").split(/[.-]/).map(n => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
+    return false;
+}
+
+// ---- Outside requests -----------------------------------------------------------------------
+// The only hosts iDiscord itself talks to, for updates, the marketplace and Translate.
+const ALLOWED = [
+    u => u.hostname === "api.github.com" && u.pathname.toLowerCase().startsWith("/repos/" + REPO.toLowerCase() + "/"),
+    u => u.hostname === "raw.githubusercontent.com" && u.pathname.toLowerCase().startsWith("/" + REPO.toLowerCase() + "/"),
+    u => u.hostname === "github.com" && u.pathname.toLowerCase().startsWith("/" + REPO.toLowerCase() + "/releases/download/"),
+    u => /(^|\.)githubusercontent\.com$/.test(u.hostname) && /release-assets|objects/.test(u.hostname + u.pathname),
+    u => u.hostname === "translate.googleapis.com" && u.pathname === "/translate_a/single"
+];
+async function fetchText(url, options) {
+    const u = new URL(String(url));
+    if (u.protocol !== "https:" || !ALLOWED.some(ok => ok(u))) throw new Error("iDiscord doesn't connect to " + u.hostname + ".");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), (options && options.timeout) || 15000);
+    try {
+        const res = await fetch(u.href, { signal: controller.signal, redirect: "follow", headers: { "User-Agent": "iDiscord", Accept: (options && options.accept) || "*/*" } });
+        if (!res.ok) throw new Error("The server answered " + res.status + ".");
+        const text = await res.text();
+        if (text.length > 8 * 1024 * 1024) throw new Error("That download is too large.");
+        return text;
+    } catch (err) {
+        if (err && err.name === "AbortError") throw new Error("The connection timed out.");
+        throw err;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// ---- Updates ---------------------------------------------------------------------------------
+// Releases on GitHub carry an "idiscord-update.json" asset: { version, files: { "src/...": text } }.
+async function checkUpdate() {
+    const current = readVersion();
+    const release = JSON.parse(await fetchText("https://api.github.com/repos/" + REPO + "/releases/latest", { accept: "application/vnd.github+json" }));
+    const latest = String(release.tag_name || "").replace(/^v/, "");
+    const asset = (release.assets || []).find(a => a.name === "idiscord-update.json");
+    return {
+        current, latest, available: !!asset && newer(latest, current),
+        notes: String(release.body || "").slice(0, 4000), url: release.html_url || "",
+        asset: asset ? asset.browser_download_url : null
+    };
+}
+
+const UPDATABLE = /^(src\/.+\.(js|ts|css|json)|package\.json|README\.md|PLUGINS\.md|inject-canary\.bat|iDiscord Installer\.cmd|tools\/themes\/[\w.-]+)$/;
+async function installUpdate() {
+    const info = await checkUpdate();
+    if (!info.available) throw new Error("You already have the latest version.");
+    const bundle = JSON.parse(await fetchText(info.asset, { timeout: 60000 }));
+    if (!bundle || bundle.version !== info.latest || !bundle.files || typeof bundle.files !== "object") throw new Error("The update file is damaged.");
+    const names = Object.keys(bundle.files);
+    for (const name of names) {
+        if (!UPDATABLE.test(name) || name.includes("..") || typeof bundle.files[name] !== "string") throw new Error("The update contains an unexpected file: " + name);
+    }
+    if (!names.includes("src/renderer/renderer.js") || !names.includes("src/loader/preload.js")) throw new Error("The update is incomplete.");
+    // Write everything to temporary files first, then swap them in, so a failure can't leave half an update.
+    const staged = [];
+    try {
+        for (const name of names) {
+            const target = path.join(rootDir, name);
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            fs.writeFileSync(target + ".idiscord-new", bundle.files[name]);
+            staged.push(target);
+        }
+        for (const target of staged) fs.renameSync(target + ".idiscord-new", target);
+    } catch (err) {
+        for (const target of staged) { try { fs.unlinkSync(target + ".idiscord-new"); } catch (_) {} }
+        throw new Error("Couldn't write the update: " + (err && err.message));
+    }
+    // Built-in plugins and themes that the new version removed.
+    for (const dir of ["src/plugins", "src/themes"]) {
+        try {
+            for (const f of fs.readdirSync(path.join(rootDir, dir))) {
+                if (/\.(js|css)$/.test(f) && !names.includes(dir + "/" + f)) fs.unlinkSync(path.join(rootDir, dir, f));
+            }
+        } catch (_) {}
+    }
+    log("updated from " + info.current + " to " + info.latest);
+    return { from: info.current, to: info.latest };
+}
+
+// ---- Your themes and community plugins --------------------------------------------------------
+function safeName(name, ext) {
+    const base = String(name || "").replace(/\.(css|js)$/i, "").replace(/[^\w .-]/g, "").trim().slice(0, 60);
+    if (!base) throw new Error("That file name isn't usable.");
+    return base + ext;
+}
+function installTheme(name, css) {
+    if (typeof css !== "string" || css.length > 2 * 1024 * 1024) throw new Error("That theme file is too large.");
+    fs.mkdirSync(userThemesDir, { recursive: true });
+    const file = safeName(name, ".css");
+    fs.writeFileSync(path.join(userThemesDir, file), css);
+    return file.replace(/\.css$/, "");
+}
+function removeTheme(id) {
+    const file = path.join(userThemesDir, safeName(id, ".css"));
+    if (fs.existsSync(file)) fs.unlinkSync(file);
+}
+function sha256(text) { return require("crypto").createHash("sha256").update(String(text), "utf8").digest("hex"); }
+function listCommunityPlugins() {
+    let files = [];
+    try { files = fs.readdirSync(userPluginsDir).filter(f => f.toLowerCase().endsWith(".js")).sort(); } catch (_) {}
+    return files.map(file => {
+        const source = fs.readFileSync(path.join(userPluginsDir, file), "utf8");
+        const header = (source.match(/^\s*\/\*\*([\s\S]*?)\*\//) || [])[1] || "";
+        const meta = key => ((header.match(new RegExp("@" + key + "[ \\t]+(.+)")) || [])[1] || "").trim();
+        return { file, name: meta("name") || file.replace(/\.js$/, ""), author: meta("author"), description: meta("description"),
+            version: meta("version"), permissions: meta("permissions").split(/[\s,]+/).filter(Boolean), sha256: sha256(source), size: source.length,
+            needs: meta("idiscord").replace(/^>=?\s*/, ""), compatible: !meta("idiscord") || !newer(meta("idiscord").replace(/^>=?\s*/, ""), readVersion()) };
+    });
+}
+function installPlugin(name, source, expectedHash) {
+    if (typeof source !== "string" || source.length > 1024 * 1024) throw new Error("That plugin file is too large.");
+    if (expectedHash && sha256(source) !== String(expectedHash).toLowerCase()) throw new Error("The plugin's contents don't match the marketplace's checksum. Not installed.");
+    fs.mkdirSync(userPluginsDir, { recursive: true });
+    const file = safeName(name, ".js");
+    fs.writeFileSync(path.join(userPluginsDir, file), source);
+    return file;
+}
+function removePlugin(file) {
+    const target = path.join(userPluginsDir, safeName(file, ".js"));
+    if (fs.existsSync(target)) fs.unlinkSync(target);
+}
+function resetData() {
+    try { fs.unlinkSync(settingsFile); } catch (_) {}
+    try { fs.unlinkSync(bootFile); } catch (_) {}
+}
 
 // Theme files are plain CSS with a header comment, e.g.
 //   /**
@@ -19,16 +177,17 @@ const themesDir = path.join(__dirname, "..", "themes");
 //    */
 // Read fresh on every call so edits show up after "Reload themes" without restarting Discord.
 function readThemes() {
+    const themes = [];
+    for (const [dir, user] of [[themesDir, false], [userThemesDir, true]]) {
     let files = [];
     try {
-        files = fs.readdirSync(themesDir).filter(f => f.toLowerCase().endsWith(".css")).sort();
+        files = fs.readdirSync(dir).filter(f => f.toLowerCase().endsWith(".css")).sort();
     } catch (_) {
-        return [];
+        continue;
     }
-    const themes = [];
     for (const file of files) {
         try {
-            const css = fs.readFileSync(path.join(themesDir, file), "utf8");
+            const css = fs.readFileSync(path.join(dir, file), "utf8");
             const header = (css.match(/^\s*\/\*\*([\s\S]*?)\*\//) || [])[1] || "";
             const meta = key => ((header.match(new RegExp("@" + key + "[ \\t]+(.+)")) || [])[1] || "").trim();
             themes.push({
@@ -38,9 +197,11 @@ function readThemes() {
                 author: meta("author"),
                 order: Number(meta("order")) || 100,
                 preview: meta("preview"),
+                user,
                 css
             });
         } catch (_) {}
+    }
     }
     return themes.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
 }
@@ -111,8 +272,19 @@ contextBridge.exposeInMainWorld("iDiscordNative", {
     log: message => log(message),
     getThemes: () => readThemes(),
     fetchImage: url => fetchImage(url),
-    getVersions: () => ({ electron: process.versions.electron, chrome: process.versions.chrome }),
-    paths: { settings: settingsFile, log: logFile, themes: themesDir }
+    getVersions: () => ({ electron: process.versions.electron, chrome: process.versions.chrome, idiscord: readVersion() }),
+    paths: { settings: settingsFile, log: logFile, themes: themesDir, userThemes: userThemesDir, userPlugins: userPluginsDir, root: rootDir },
+    safeMode: () => safeMode,
+    markHealthy: () => markHealthy(),
+    fetchText: (url, options) => fetchText(url, options),
+    checkUpdate: () => checkUpdate(),
+    installUpdate: () => installUpdate(),
+    installTheme: (name, css) => installTheme(name, css),
+    removeTheme: id => removeTheme(id),
+    listCommunityPlugins: () => listCommunityPlugins(),
+    installPlugin: (name, source, hash) => installPlugin(name, source, hash),
+    removePlugin: file => removePlugin(file),
+    resetData: () => resetData()
 });
 
 // Run our renderer script inside the page, before Discord's own scripts start,
@@ -127,14 +299,33 @@ try {
 const pluginsDir = path.join(__dirname, "..", "plugins");
 let pluginFiles = [];
 try {
-    pluginFiles = fs.readdirSync(pluginsDir).filter(f => f.toLowerCase().endsWith(".js")).sort();
+    pluginFiles = fs.readdirSync(pluginsDir).filter(f => f.toLowerCase().endsWith(".js")).sort().map(f => [pluginsDir, f]);
 } catch (_) {}
-for (const file of pluginFiles) {
+// Community plugins run only once you've allowed them, and only the exact file you allowed:
+// if a file changes afterwards (its checksum no longer matches), it waits for you to allow it again.
+try {
+    const approved = (readSettings().communityPlugins) || {};
+    for (const p of listCommunityPlugins()) {
+        const a = approved[p.file];
+        if (!(a && a.enabled && a.sha256 === p.sha256)) continue;
+        if (!p.compatible) { log("community plugin " + p.file + " needs iDiscord " + p.needs + "; not loaded"); continue; }
+        pluginFiles.push([userPluginsDir, p.file, p.permissions]);
+    }
+} catch (_) {}
+if (safeMode) {
+    log("safe mode: Discord didn't start properly twice in a row, so plugins are off for this start");
+    pluginFiles = [];
+}
+for (const [dir, file, permissions] of pluginFiles) {
     try {
-        const source = fs.readFileSync(path.join(pluginsDir, file), "utf8");
+        const source = fs.readFileSync(path.join(dir, file), "utf8");
+        // Community plugins load inside a scope that records who they are and what they may use.
+        const community = dir === userPluginsDir;
+        const begin = community ? "window.iDiscord&&window.iDiscord._beginCommunity(" + JSON.stringify(file) + "," + JSON.stringify(permissions || []) + ");" : "";
+        const end = community ? "window.iDiscord&&window.iDiscord._endCommunity();" : "";
         const wrapped =
-            "(function(){try{\n" + source + "\n}catch(e){try{window.iDiscordNative.log(" +
-            JSON.stringify("plugin file " + file + " failed: ") + "+(e&&e.stack||e))}catch(_){}}})();" +
+            "(function(){" + begin + "try{\n" + source + "\n}catch(e){try{window.iDiscordNative.log(" +
+            JSON.stringify("plugin file " + file + " failed: ") + "+(e&&e.stack||e))}catch(_){}}" + end + "})();" +
             "\n//# sourceURL=iDiscord-plugin-" + file;
         webFrame.executeJavaScript(wrapped).catch(err => log(`plugin file ${file} failed to load: ${err && err.stack ? err.stack : err}`));
     } catch (err) {

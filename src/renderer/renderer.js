@@ -96,7 +96,10 @@
         reduceMotion: false,
         lighterChat: false,          // skip drawing messages that are scrolled out of view
         gpuRasterization: false,     // main process, needs a restart
-        highPriority: false          // main process, needs a restart
+        highPriority: false,         // main process, needs a restart
+        autoUpdate: true,            // check GitHub for a new version now and then
+        lastUpdateCheck: 0,
+        communityPlugins: {}         // file -> { enabled, sha256 } for plugins you've allowed
     };
     var cache = null;
 
@@ -915,6 +918,92 @@
         setTimeout(function () { el.setAttribute("data-leaving", "true"); setTimeout(function () { el.remove(); }, 200); }, options.duration || 4500);
     }
 
+    // ---- Updates (from GitHub releases, through the preload's allowlisted connection) ----------
+    var updateState = { checking: false, info: null, error: "", installing: false, installed: null, subs: [] };
+    function updateChanged() { updateState.subs.forEach(function (f) { try { f(); } catch (_) {} }); }
+    function checkForUpdates(silent) {
+        if (!native || !native.checkUpdate || updateState.checking) return Promise.resolve(updateState.info);
+        updateState.checking = true; updateState.error = ""; updateChanged();
+        return Promise.resolve(native.checkUpdate()).then(function (info) {
+            updateState.info = info;
+            store.set("lastUpdateCheck", Date.now());
+            if (info.available) {
+                log("update available: " + info.current + " -> " + info.latest);
+                if (silent) toast("Version " + info.latest + " is ready. Open Settings, then " + NAME + ", to update.", { title: NAME + " update available", duration: 9000 });
+            }
+            return info;
+        }, function (e) {
+            updateState.error = (e && e.message) || "Couldn't reach GitHub.";
+            if (!silent) log("update check failed: " + updateState.error);
+        }).then(function (r) { updateState.checking = false; updateChanged(); return r; });
+    }
+    function installUpdate() {
+        if (!native || !native.installUpdate || updateState.installing) return;
+        updateState.installing = true; updateState.error = ""; updateChanged();
+        Promise.resolve(native.installUpdate()).then(function (r) {
+            updateState.installed = r;
+            toast("Updated to " + r.to + ". Restart Discord to finish.", { title: NAME, duration: 9000 });
+        }, function (e) { updateState.error = (e && e.message) || "The update failed."; })
+            .then(function () { updateState.installing = false; updateChanged(); });
+    }
+    if (typeof setTimeout === "function") {
+        var updTimer = setTimeout(function () {
+            var st = store.all();
+            if (st.enabled && st.autoUpdate && Date.now() - (st.lastUpdateCheck || 0) > 6 * 3600 * 1000) checkForUpdates(true);
+        }, 15000);
+        if (updTimer && updTimer.unref) updTimer.unref();
+    }
+
+    // ---- Crash recovery: the preload counts starts that never got healthy (see preload.js) -----
+    var inSafeMode = false;
+    try { inSafeMode = !!(native && native.safeMode && native.safeMode()); } catch (_) {}
+    if (typeof setTimeout === "function") {
+        var healthTimer = setTimeout(function () { try { native && native.markHealthy && native.markHealthy(); } catch (_) {} }, 30000);
+        if (healthTimer && healthTimer.unref) healthTimer.unref();
+        if (inSafeMode) setTimeout(function () {
+            toast("Discord didn't start properly twice, so plugins are off for now. They'll be back next start.", { title: NAME + " safe mode", duration: 12000 });
+        }, 8000);
+    }
+
+    // ---- Backup: export and import settings as a file ---------------------------------------
+    function exportSettings() {
+        var data = JSON.stringify(Object.assign({ idiscordExport: 1, exportedAt: new Date().toISOString() }, store.all()), null, 2);
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([data], { type: "application/json" }));
+        a.download = "idiscord-settings.json";
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    }
+    function pickFile(accept, done) {
+        var input = document.createElement("input");
+        input.type = "file";
+        input.accept = accept;
+        input.style.display = "none";
+        input.onchange = function () {
+            var f = input.files && input.files[0];
+            input.remove();
+            if (!f) return;
+            var reader = new FileReader();
+            reader.onload = function () { done(String(reader.result || ""), f.name); };
+            reader.readAsText(f);
+        };
+        document.body.appendChild(input);
+        input.click();
+    }
+    function importSettings(text) {
+        var obj;
+        try { obj = JSON.parse(text); } catch (_) { return "That file isn't valid JSON."; }
+        if (!obj || typeof obj !== "object" || Array.isArray(obj) || !obj.idiscordExport) return "That isn't an " + NAME + " settings file.";
+        delete obj.idiscordExport; delete obj.exportedAt;
+        // Community plugin approvals aren't imported: a file from elsewhere can't switch on code.
+        obj.communityPlugins = store.all().communityPlugins || {};
+        if (!native || !native.setSettings || !native.setSettings(obj)) return "Couldn't save the imported settings.";
+        cache = null;
+        setTimeout(function () { location.reload(); }, 400);
+        return "";
+    }
+
     var api = {
         // Discord's live events. on(type, fn) runs after Discord handles the action; before(id, fn)
         // runs first, while stores still hold the old state (e.g. a message that is about to be deleted).
@@ -1268,10 +1357,28 @@
         store.set("plugins", all);
     }
 
+    // ---- Community plugins: permissions ----------------------------------------------------
+    // A community plugin declares what it needs in its header (@permissions). Its ctx.api only
+    // contains those parts. This shows you what a plugin intends and keeps honest plugins honest;
+    // it is not a sandbox (plugins run in Discord's page), which is why you allow each one yourself.
+    var PERMISSIONS = {
+        network: { label: "Change or block Discord requests", desc: "Can rewrite messages you send and block requests.", api: ["network"] },
+        events: { label: "See live events", desc: "Can see new, edited and deleted messages, and friends and voice activity.", api: ["flux"] },
+        ui: { label: "Add to Discord's interface", desc: "Can add things next to names, messages and badges.", api: ["memberList", "messages", "badges"] }
+    };
+    var communityLoading = null;
+    function beginCommunity(file, permissions) { communityLoading = { file: String(file), permissions: (permissions || []).filter(function (p) { return PERMISSIONS[p]; }) }; }
+    function endCommunity() { communityLoading = null; }
+    function scopedApi(perms) {
+        var out = { toast: api.toast };
+        perms.forEach(function (p) { PERMISSIONS[p].api.forEach(function (k) { if (api[k]) out[k] = api[k]; }); });
+        return out;
+    }
+
     function makeContext(def) {
         return {
             name: def.name,
-            api: api,
+            api: def.community ? scopedApi(def.community.permissions) : api,
             log: function (m) { log("[" + def.name + "] " + m); },
             getReact: getReact,
             findStore: findStore,
@@ -1335,6 +1442,13 @@
         try {
             if (!def || typeof def.name !== "string" || !/^[A-Za-z][\w]*$/.test(def.name)) throw new Error("plugin needs a name made of letters and digits");
             if (plugins[def.name]) throw new Error("plugin " + def.name + " is defined twice");
+            if (communityLoading) {
+                // Community plugins can't use Discord code patches (those need a review) and are grouped together.
+                def.community = communityLoading;
+                def.category = "Community";
+                def.patches = [];
+                if (def.defaultEnabled) def.defaultEnabled = false;
+            }
             def.ctx = makeContext(def);
             plugins[def.name] = def;
             pluginOrder.push(def.name);
@@ -1551,8 +1665,60 @@
                     title: "Developer mode",
                     description: "Extra logging while you build features.",
                     control: h(Toggle, { checked: settings.developerMode, onChange: function (v) { update("developerMode", v); } })
-                }))
+                })),
+                inSafeMode ? h(Note, null, "Safe mode: Discord didn't start properly twice in a row, so plugins are off for this start. Restart Discord to turn them back on.") : null,
+                h(UpdatesGroup, { settings: settings }),
+                h(BackupGroup, null)
             );
+        }
+
+        function UpdatesGroup(props) {
+            var settings = props.settings;
+            var tick = R.useReducer(function (n) { return n + 1; }, 0);
+            R.useEffect(function () {
+                var f = tick[1]; updateState.subs.push(f);
+                return function () { updateState.subs = updateState.subs.filter(function (x) { return x !== f; }); };
+            }, []);
+            var u = updateState, info = u.info;
+            var version = "";
+            try { version = (native && native.getVersions && native.getVersions().idiscord) || ""; } catch (_) {}
+            var status, action = null;
+            if (u.installed) status = "Updated to " + u.installed.to + ". Restart Discord to finish.";
+            else if (u.installing) status = "Installing...";
+            else if (u.checking) status = "Checking...";
+            else if (u.error) status = u.error;
+            else if (info && info.available) { status = "Version " + info.latest + " is available."; action = h(Button, { onClick: installUpdate }, "Update now"); }
+            else if (info) status = "You're up to date.";
+            else status = "Updates come from github.com/ripjoiner/iDiscord.";
+            if (!action && !u.installed) action = h(Button, { onClick: function () { checkForUpdates(false); } }, "Check now");
+            return h(R.Fragment, null,
+                h(Heading, null, "Updates"),
+                h(Group, null,
+                    h(Row, { title: NAME + " " + (version || ""), description: status, control: action }),
+                    info && info.available && info.notes ? h("div", { className: "idc-row idc-row-stack" },
+                        h("div", { className: "idc-row-title" }, "What's new"),
+                        h("div", { className: "idc-row-desc", style: { whiteSpace: "pre-wrap" } }, info.notes)) : null,
+                    h(Row, { title: "Check automatically", description: "Looks for a new version a few times a day and lets you know. Nothing installs without you.",
+                        control: h(Toggle, { checked: settings.autoUpdate !== false, label: "Check automatically", onChange: function (v) { store.set("autoUpdate", v); tick[1](); } }) })));
+        }
+
+        function BackupGroup() {
+            var msg = R.useState("");
+            var confirmReset = R.useState(false);
+            return h(R.Fragment, null,
+                h(Heading, null, "Your data"),
+                h(Group, null,
+                    h(Row, { title: "Export settings", description: "Saves all your " + NAME + " settings, theme choices and plugin settings to a file.",
+                        control: h(Button, { onClick: exportSettings }, "Export") }),
+                    h(Row, { title: "Import settings", description: msg[0] || "Loads a settings file you exported, here or on another PC. Discord reloads afterwards.",
+                        control: h(Button, { onClick: function () { pickFile(".json,application/json", function (text) { msg[1](importSettings(text) || "Imported. Reloading..."); }); } }, "Import") }),
+                    h(Row, { title: "Delete all " + NAME + " data", description: confirmReset[0] ? "This deletes your settings file. Plugins, themes and all settings go back to defaults. Click again to confirm." : "Everything " + NAME + " stores is in one folder on your PC, and nothing is sent anywhere.",
+                        control: h(Button, { onClick: function () {
+                            if (!confirmReset[0]) { confirmReset[1](true); return; }
+                            if (native && native.resetData) native.resetData();
+                            cache = null;
+                            setTimeout(function () { location.reload(); }, 300);
+                        } }, confirmReset[0] ? "Delete" : "Delete...") })));
         }
 
         function Button(props) {
@@ -1664,6 +1830,36 @@
                         setThemes(getThemes());
                         msg[1]("Reloaded " + n + " theme" + (n === 1 ? "" : "s"));
                     } }, "Reload themes")
+                }),
+                h(Row, {
+                    title: "Import a theme",
+                    description: "Add a .css theme file (iDiscord, Vencord and BetterDiscord themes work). It's copied to " + (paths.userThemes || "your iDiscord folder") + ".",
+                    control: h(Button, { onClick: function () {
+                        pickFile(".css,text/css", function (css, fileName) {
+                            try {
+                                var id = native.installTheme(fileName, css);
+                                reloadThemes(); setThemes(getThemes());
+                                store.set("theme", id); setSettings(store.all());
+                                msg[1]("Imported " + fileName);
+                            } catch (e) { msg[1](e && e.message ? e.message : "Couldn't import that file."); }
+                        });
+                    } }, "Import")
+                }),
+                themes.filter(function (t) { return t.user; }).map(function (t) {
+                    return h(Row, { key: "u-" + t.id, title: t.name, description: "Imported theme" + (t.author ? " by " + t.author : ""),
+                        control: h(R.Fragment, null,
+                            h(Button, { onClick: function () {
+                                var a = document.createElement("a");
+                                a.href = URL.createObjectURL(new Blob([t.css], { type: "text/css" }));
+                                a.download = t.id + ".css"; document.body.appendChild(a); a.click();
+                                setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+                            } }, "Export"),
+                            h("span", { style: { width: 8, display: "inline-block" } }),
+                            h(Button, { onClick: function () {
+                                try { native.removeTheme(t.id); } catch (_) {}
+                                if (settings.theme === t.id) { store.set("theme", "liquid-glass"); setSettings(store.all()); }
+                                reloadThemes(); setThemes(getThemes());
+                            } }, "Remove")) });
                 }))
             );
         }
@@ -1825,7 +2021,7 @@
         }
 
         var FILTERS = [["all", "Show All"], ["enabled", "Enabled"], ["disabled", "Disabled"]];
-        var CATEGORY_ORDER = ["Chat", "Links", "Privacy", "Declutter", "Appearance", "Profile", "Tools", "Fun", "Other"];
+        var CATEGORY_ORDER = ["Chat", "Links", "Privacy", "Declutter", "Appearance", "Profile", "Tools", "Fun", "Community", "Other"];
 
         function FilterMenu(props) {
             var open = R.useState(false);
@@ -1897,7 +2093,8 @@
                         return h(PluginCard, { key: def.name, def: def, onChange: refresh, onOpen: openDef[1] });
                     }))
                     : h("div", { className: "idc-empty" }, q || filter[0] !== "all" ? "No plugins match." : "No plugins found in the plugins folder."),
-                openDef[0] ? h(PluginModal, { def: openDef[0], onClose: function () { openDef[1](null); }, onChange: refresh }) : null
+                openDef[0] ? h(PluginModal, { def: openDef[0], onClose: function () { openDef[1](null); }, onChange: refresh }) : null,
+                h(CommunitySection, null)
             );
         }
 
@@ -2034,6 +2231,105 @@
                 h("path", { d: "M4.6 17.5a8.25 8.25 0 1 1 14.8 0", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" }),
                 h("path", { d: "M12 13.5l4-4.5", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" }),
                 h("circle", { cx: 12, cy: 13.5, r: 1.6, fill: "currentColor" }));
+        }
+
+        // ---- Community plugins and the marketplace ------------------------------------------------
+        var REGISTRY = "https://raw.githubusercontent.com/ripjoiner/iDiscord/main/marketplace/registry.json";
+        function sha256Hex(text) {
+            return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)).then(function (buf) {
+                return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+            });
+        }
+        function CommunitySection() {
+            var tick = R.useReducer(function (n) { return n + 1; }, 0);
+            var installed = [];
+            try { installed = (native && native.listCommunityPlugins && native.listCommunityPlugins()) || []; } catch (_) {}
+            var approvals = store.all().communityPlugins || {};
+            var market = R.useState(null), marketMsg = R.useState(""), msg = R.useState(""), pending = R.useState(null);
+            function setApproval(p, enabled) {
+                var next = Object.assign({}, store.all().communityPlugins || {});
+                next[p.file] = { enabled: enabled, sha256: p.sha256 };
+                store.set("communityPlugins", next);
+                msg[1]((enabled ? "Allowed " : "Turned off ") + p.name + ". Restart Discord (Ctrl+R) to apply.");
+                tick[1]();
+            }
+            function remove(p) {
+                try { native.removePlugin(p.file); } catch (_) {}
+                var next = Object.assign({}, store.all().communityPlugins || {});
+                delete next[p.file];
+                store.set("communityPlugins", next);
+                msg[1]("Removed " + p.name + ". Restart Discord (Ctrl+R) to finish.");
+                tick[1]();
+            }
+            function loadMarket() {
+                marketMsg[1]("Loading...");
+                Promise.resolve(native.fetchText(REGISTRY)).then(function (t) {
+                    var reg = JSON.parse(t);
+                    market[1]({ plugins: reg.plugins || [], themes: reg.themes || [] });
+                    marketMsg[1]("");
+                }, function (e) { marketMsg[1]((e && e.message) || "Couldn't load the marketplace."); });
+            }
+            function installFromMarket(item, kind) {
+                marketMsg[1]("Installing " + item.name + "...");
+                Promise.resolve(native.fetchText(item.url)).then(function (source) {
+                    return sha256Hex(source).then(function (hash) {
+                        if (hash !== String(item.sha256).toLowerCase()) throw new Error(item.name + " doesn't match the marketplace's checksum, so it wasn't installed.");
+                        if (kind === "theme") { native.installTheme(item.file, source); reloadThemes(); return "Installed " + item.name + ". Choose it in Appearance."; }
+                        native.installPlugin(item.file, source, hash);
+                        return "Installed " + item.name + ". Allow it below to turn it on.";
+                    });
+                }).then(function (m) { marketMsg[1](m); tick[1](); }, function (e) { marketMsg[1]((e && e.message) || "Install failed."); });
+            }
+            function permList(perms) {
+                if (!perms || !perms.length) return "Needs no special access.";
+                return perms.map(function (k) { return PERMISSIONS[k] ? PERMISSIONS[k].label : k + " (unknown)"; }).join(" \u00b7 ");
+            }
+            return h(R.Fragment, null,
+                h(Heading, null, "Community plugins"),
+                h(Note, null, "Community plugins are made by other people, not " + NAME + ". Each runs only after you allow it, and if its file changes it waits for you to allow it again. Only allow plugins you trust: they run inside Discord."),
+                h(Group, null,
+                    installed.length ? installed.map(function (p) {
+                        var a = approvals[p.file];
+                        var allowed = !!(a && a.enabled && a.sha256 === p.sha256);
+                        var changed = !!(a && a.enabled && a.sha256 !== p.sha256);
+                        return h(Row, { key: p.file, title: p.name + (p.version ? " " + p.version : ""),
+                            description: (p.author ? "By " + p.author + ". " : "") + (p.description ? p.description + " " : "") + "Access: " + permList(p.permissions) + (changed ? " This file changed since you allowed it." : ""),
+                            control: h(R.Fragment, null,
+                                allowed ? h(Button, { onClick: function () { setApproval(p, false); } }, "Turn off")
+                                    : h(Button, { onClick: function () { pending[1](p); } }, changed ? "Allow again" : "Allow"),
+                                h("span", { style: { width: 8, display: "inline-block" } }),
+                                h(Button, { onClick: function () { remove(p); } }, "Remove")) });
+                    }) : h(Row, { title: "No community plugins installed", description: "Browse the marketplace, or install a .js plugin file you trust." , control: null }),
+                    h(Row, { title: "Install from a file", description: msg[0] || "Adds a plugin file to " + ((native && native.paths && native.paths.userPlugins) || "your iDiscord folder") + ".",
+                        control: h(Button, { onClick: function () {
+                            pickFile(".js,text/javascript", function (source, name) {
+                                try { native.installPlugin(name, source); msg[1]("Installed " + name + ". Allow it above to turn it on."); tick[1](); }
+                                catch (e) { msg[1]((e && e.message) || "Couldn't install that file."); }
+                            });
+                        } }, "Choose file") })),
+                pending[0] ? h("div", { className: "idc-group", style: { marginTop: 10, padding: 14 } },
+                    h("div", { className: "idc-row-title" }, "Allow " + pending[0].name + "?"),
+                    h("div", { className: "idc-row-desc", style: { margin: "6px 0 12px" } },
+                        "It asks for: " + permList(pending[0].permissions) + " " +
+                        (pending[0].permissions || []).map(function (k) { return PERMISSIONS[k] ? PERMISSIONS[k].desc : ""; }).join(" ") +
+                        " Like all plugins, it runs inside Discord with your account, so only allow it if you trust where it came from."),
+                    h("div", { style: { display: "flex", gap: 8 } },
+                        h(Button, { onClick: function () { setApproval(pending[0], true); pending[1](null); } }, "Allow"),
+                        h(Button, { onClick: function () { pending[1](null); } }, "Cancel"))) : null,
+
+                h(Heading, null, "Marketplace"),
+                market[0] ? h(Group, null,
+                    market[0].plugins.concat(market[0].themes).length ? market[0].plugins.map(function (it) {
+                        return h(Row, { key: "p" + it.file, title: it.name + " (plugin)", description: (it.author ? "By " + it.author + ". " : "") + (it.description || "") + " Access: " + permList(it.permissions),
+                            control: h(Button, { onClick: function () { installFromMarket(it, "plugin"); } }, installed.some(function (p) { return p.file === it.file; }) ? "Reinstall" : "Install") });
+                    }).concat(market[0].themes.map(function (it) {
+                        return h(Row, { key: "t" + it.file, title: it.name + " (theme)", description: (it.author ? "By " + it.author + ". " : "") + (it.description || ""),
+                            control: h(Button, { onClick: function () { installFromMarket(it, "theme"); } }, "Install") });
+                    })) : h(Row, { title: "Nothing here yet", description: "Be the first: see PLUGINS.md in the iDiscord repository.", control: null }))
+                    : h(Group, null, h(Row, { title: "Browse community plugins and themes", description: marketMsg[0] || "Every file is checked against the marketplace's checksum before it's installed.",
+                        control: h(Button, { onClick: loadMarket }, "Browse") })),
+                market[0] && marketMsg[0] ? h(Note, null, marketMsg[0]) : null
+            );
         }
 
         // Appearance icon: a circle, half filled.
@@ -2423,6 +2719,9 @@
         applyAppearance: applyAppearance, reloadThemes: reloadThemes,
         perfLevel: perfLevel,
         definePlugin: definePlugin,
+        _beginCommunity: beginCommunity,
+        _endCommunity: endCommunity,
+        permissions: PERMISSIONS,
         defineCssPlugin: defineCssPlugin,
         defineSendPlugin: defineSendPlugin,
         defineLinkPlugin: defineLinkPlugin,

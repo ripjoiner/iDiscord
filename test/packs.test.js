@@ -366,6 +366,7 @@ const sendOut = async (content, extra) => { await send(content, extra); return l
     on("Calculator");
     assert.strictEqual((await sendOut(".calc 1/0")).content, ".calc 1/0", "invalid sums are sent as typed");
     off("Calculator");
+    globalThis.CSSStyleSheet = undefined;
     on("CustomCSS");
     set("CustomCSS", "css", "a { color: red }");
     assert.strictEqual(document.getElementById("idiscord-style-plugin-CustomCSS").textContent, "a { color: red }");
@@ -437,6 +438,64 @@ const sendOut = async (content, extra) => { await send(content, extra); return l
     set("QuietHours", "to", (new Date().getHours() + 3) % 24);
     assert.strictEqual(qa.play(), "played", "plays outside quiet hours");
     off("QuietHours");
+
+    // ---- essentials
+    assert.deepStrictEqual(T.parseRowId("chat-messages-123-456"), { channelId: "123", messageId: "456" });
+    assert.strictEqual(T.parseRowId("chat-messages-x"), null);
+    assert.strictEqual(T.fullSize("https://cdn.discordapp.com/avatars/1/abc.webp?size=80"), "https://cdn.discordapp.com/avatars/1/abc.webp?size=4096");
+    assert.strictEqual(T.fullSize("https://cdn.discordapp.com/banners/1/abc.png?size=600"), "https://cdn.discordapp.com/banners/1/abc.png?size=4096");
+    assert.strictEqual(T.fullSize("https://evil.com/avatars/1/a.png"), null, "Discord's own images only");
+    assert.strictEqual(T.fullSize("https://cdn.discordapp.com/emojis/1.png"), null, "not icons");
+    assert.strictEqual(T.countText("﻿hello\n"), 5);
+    assert.strictEqual(T.countText("😀ab"), 3, "an emoji counts once");
+    // QuickCSS (brace checks; the browser-only checks run in Discord)
+    assert.deepStrictEqual(T.cssProblems("a { color: red; }"), []);
+    assert.deepStrictEqual(T.cssProblems("a { color: red;\n\nb { x: y }"), [{ line: 1, text: "A { here is never closed." }]);
+    assert.deepStrictEqual(T.cssProblems("a { }\n}\n"), [{ line: 2, text: "There's a } without a matching {." }]);
+    assert.deepStrictEqual(T.cssProblems("/* } */ a { content: \"}\" }"), [], "comments and strings ignored");
+    // Translate
+    assert.deepStrictEqual(T.parseTranslation('[[["Hello ","Hola ",null],["world","mundo",null]],null,"es"]'), { text: "Hello world", from: "es" });
+    T.translations.set("99", { text: 'say "hi"\nok', from: "es" });
+    assert.ok(T.translationCss().includes('#message-content-99::after{content:"Translated from Spanish\\A say \\"hi\\"\\A ok"'), T.translationCss().slice(0, 120));
+    T.translations.clear();
+    // Custom Rich Presence
+    assert.strictEqual(T.buildActivity({ name: " " }, 1), null, "needs a name");
+    assert.deepStrictEqual(T.buildActivity({ name: "Final Cut Pro", type: "3", details: "Editing", elapsed: true, appId: "42", largeImage: "logo" }, 1000),
+        { name: "Final Cut Pro", type: 3, flags: 1, application_id: "42", details: "Editing", timestamps: { start: 1000 }, assets: { large_image: "logo" } });
+    const rpc = [];
+    dispatcher.subscribe("LOCAL_ACTIVITY_UPDATE", a => rpc.push(a.activity));
+    on("CustomRPC");
+    set("CustomRPC", "name", "Logic Pro");
+    await new Promise(r => setTimeout(r, 600));
+    assert.strictEqual(rpc[rpc.length - 1].name, "Logic Pro", "activity sent to Discord");
+    off("CustomRPC");
+    assert.strictEqual(rpc[rpc.length - 1], null, "cleared when turned off");
+    // Copy Raw
+    const raw = JSON.parse(T.rawData({ id: "1", content: "**hi**", author: { id: "2", username: "alex", bot: false }, timestamp: new Date(0), attachments: [] }));
+    assert.deepStrictEqual(raw, { id: "1", content: "**hi**", timestamp: "1970-01-01T00:00:00.000Z", author: { id: "2", username: "alex", globalName: null, bot: false } });
+    // Confirm Before Sending
+    const cs = { everyone: true, long: true, longOver: 15, links: false, always: false };
+    assert.deepStrictEqual(T.needsConfirm("hi", cs), []);
+    assert.deepStrictEqual(T.needsConfirm("@everyone hi", cs), ["It pings @everyone or @here."]);
+    assert.strictEqual(T.needsConfirm("a much longer message", cs).length, 1);
+    assert.deepStrictEqual(T.needsConfirm("hi", Object.assign({}, cs, { always: true })), ["You asked to confirm every message."]);
+    // Reminders
+    assert.deepStrictEqual(T.dueReminders([{ at: 5 }, { at: 50 }], 10), [{ at: 5 }]);
+
+    // ---- community plugins get only the access they declare
+    mod._beginCommunity("hello.js", ["events", "bogus"]);
+    mod.definePlugin({ name: "CommunityHello", description: "A community plugin for the test.", defaultEnabled: true,
+        patches: [{ find: "x", replacement: { match: /x/, replace: "y" } }], start() {} });
+    mod._endCommunity();
+    const ch = mod.plugins.get("CommunityHello");
+    assert.strictEqual(ch.category, "Community");
+    assert.deepStrictEqual(ch.community, { file: "hello.js", permissions: ["events"] }, "unknown permissions dropped");
+    assert.ok(ch.ctx.api.flux && ch.ctx.api.toast, "declared access present");
+    assert.ok(!ch.ctx.api.network && !ch.ctx.api.messages, "undeclared access absent");
+    assert.deepStrictEqual(ch.patches, [], "no code patches for community plugins");
+    assert.strictEqual(mod.plugins.isEnabled("CommunityHello"), false, "never on by default");
+    mod.definePlugin({ name: "AfterCommunity", description: "Defined after the scope closed.", start() {} });
+    assert.ok(!mod.plugins.get("AfterCommunity").community, "scope ends with the file");
 
     // ---- Plugins page: categories and settings of every kind render
     const section = mod.buildLayout({ key: "$Root", buildLayout: () => [{ key: "a" }, { key: "billing_section" }] }).find(s => s.key === "idiscord_section");

@@ -1,6 +1,6 @@
 {
   "name": "idiscord",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "iDiscord: a Discord client mod with macOS-style Liquid Glass themes (Windows).",
   "scripts": {
@@ -8,7 +8,9 @@
     "uninject": "tsx src/injector/cli.ts uninstall",
     "status": "tsx src/injector/cli.ts status",
     "typecheck": "tsc --noEmit",
-    "test": "node test/run.js"
+    "test": "node test/run.js",
+    "release": "node tools/release.js",
+    "marketplace": "node tools/marketplace.js"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

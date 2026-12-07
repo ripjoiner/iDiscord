@@ -258,19 +258,6 @@ ${P("membersWrap")} ${P("membersGroup")} { padding-top: 14px !important; height:
     // =================================================================== Tools
 
     definePlugin({
-        name: "CustomCSS",
-        displayName: "Custom CSS",
-        category: "Tools",
-        description: "Write your own CSS to restyle anything. Applies as you type.",
-        defaultEnabled: false,
-        settings: {
-            css: { type: "text", label: "CSS", placeholder: "/* e.g. */\n[class*=\"chatContent_\"] { font-size: 15px; }", default: "" }
-        },
-        start(ctx) { ctx.setStyle(String(ctx.settings.get("css") || "")); },
-        onSettingsChange(ctx) { ctx.setStyle(String(ctx.settings.get("css") || "")); }
-    });
-
-    definePlugin({
         name: "FocusMode",
         displayName: "Focus Mode",
         category: "Tools",

@@ -1,0 +1,18 @@
+{
+  "updated": "2026-12-07",
+  "plugins": [
+    {
+      "file": "hello-idiscord.js",
+      "name": "Hello iDiscord",
+      "author": "iDiscord",
+      "description": "An example community plugin: says hello when someone mentions you. Read its source to learn the API.",
+      "version": "1.0.0",
+      "sha256": "205d6df549f0652bbb5c2ca18afbdff7ddfd83c4bd50c62ec6237bdda0e1044a",
+      "url": "https://raw.githubusercontent.com/ripjoiner/iDiscord/main/marketplace/plugins/hello-idiscord.js",
+      "permissions": [
+        "events"
+      ]
+    }
+  ],
+  "themes": []
+}
