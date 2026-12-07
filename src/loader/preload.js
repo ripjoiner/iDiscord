@@ -54,23 +54,53 @@ const ALLOWED = [
     u => /(^|\.)githubusercontent\.com$/.test(u.hostname) && /release-assets|objects/.test(u.hostname + u.pathname),
     u => u.hostname === "translate.googleapis.com" && u.pathname === "/translate_a/single"
 ];
+// Downloads go through Node's own network module, not the page's fetch: Discord's page only
+// allows connections to Discord, so fetch from here would be refused.
+// -> { status, headers, body: Buffer, url }
+function httpGet(url, options) {
+    options = options || {};
+    const maxBytes = options.maxBytes || 8 * 1024 * 1024;
+    let redirects = 0;
+    return new Promise((resolve, reject) => {
+        const go = (target) => {
+            let u;
+            try { u = new URL(target); } catch (_) { return reject(new Error("That isn't a valid link.")); }
+            const mod = u.protocol === "https:" ? require("https") : u.protocol === "http:" ? require("http") : null;
+            if (!mod) return reject(new Error("Only http and https links work."));
+            const req = mod.get(u.href, { headers: Object.assign({ "User-Agent": "iDiscord", Accept: "*/*" }, options.headers || {}) }, res => {
+                const status = res.statusCode || 0;
+                if (status >= 300 && status < 400 && res.headers.location && options.follow !== false) {
+                    res.resume();
+                    if (++redirects > 5) return reject(new Error("Too many redirects."));
+                    return go(new URL(res.headers.location, u).href);
+                }
+                if (Number(res.headers["content-length"] || 0) > maxBytes) {
+                    res.resume(); req.destroy();
+                    return reject(new Error(options.tooBig || "That download is too large."));
+                }
+                const chunks = [];
+                let size = 0;
+                res.on("data", c => {
+                    size += c.length;
+                    if (size > maxBytes) { req.destroy(); reject(new Error(options.tooBig || "That download is too large.")); return; }
+                    chunks.push(c);
+                });
+                res.on("end", () => resolve({ status, headers: res.headers, body: Buffer.concat(chunks), url: u.href }));
+                res.on("error", reject);
+            });
+            req.on("error", err => reject(new Error((err && err.code === "ENOTFOUND") ? "Couldn't connect. Check your internet connection." : (err && err.message) || "The connection failed.")));
+            req.setTimeout(options.timeout || 15000, () => { req.destroy(); reject(new Error(options.timeoutText || "The connection timed out.")); });
+        };
+        go(String(url));
+    });
+}
+
 async function fetchText(url, options) {
     const u = new URL(String(url));
     if (u.protocol !== "https:" || !ALLOWED.some(ok => ok(u))) throw new Error("iDiscord doesn't connect to " + u.hostname + ".");
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), (options && options.timeout) || 15000);
-    try {
-        const res = await fetch(u.href, { signal: controller.signal, redirect: "follow", headers: { "User-Agent": "iDiscord", Accept: (options && options.accept) || "*/*" } });
-        if (!res.ok) throw new Error("The server answered " + res.status + ".");
-        const text = await res.text();
-        if (text.length > 8 * 1024 * 1024) throw new Error("That download is too large.");
-        return text;
-    } catch (err) {
-        if (err && err.name === "AbortError") throw new Error("The connection timed out.");
-        throw err;
-    } finally {
-        clearTimeout(timer);
-    }
+    const res = await httpGet(u.href, { timeout: (options && options.timeout) || 15000, headers: { Accept: (options && options.accept) || "*/*" } });
+    if (res.status < 200 || res.status >= 300) throw new Error("The server answered " + res.status + ".");
+    return res.body.toString("utf8");
 }
 
 // ---- Updates ---------------------------------------------------------------------------------
@@ -81,8 +111,8 @@ async function latestTagFromWebsite() {
     const url = "https://github.com/" + REPO + "/releases/latest";
     const u = new URL(url);
     if (!ALLOWED.some(ok => ok(u))) throw new Error("iDiscord doesn't connect to " + u.hostname + ".");
-    const res = await fetch(url, { redirect: "manual", headers: { "User-Agent": "iDiscord" } });
-    const to = res.headers.get("location") || "";
+    const res = await httpGet(url, { follow: false });
+    const to = res.headers.location || "";
     const m = /\/releases\/tag\/([^/?#]+)/.exec(to);
     if (!m) throw new Error("Couldn't find the latest release on GitHub.");
     return decodeURIComponent(m[1]);
@@ -237,24 +267,11 @@ async function fetchImage(url) {
         throw new Error("That isn't a valid link.");
     }
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Only http and https links work.");
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
-    try {
-        const res = await fetch(parsed.href, { signal: controller.signal, redirect: "follow" });
-        if (!res.ok) throw new Error("The server answered " + res.status + ".");
-        const type = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-        if (!type.startsWith("image/")) throw new Error("That link isn't an image.");
-        const declared = Number(res.headers.get("content-length") || 0);
-        if (declared > 2 * 1024 * 1024) throw new Error("That image is over 2 MB.");
-        const buf = Buffer.from(await res.arrayBuffer());
-        if (buf.length > 2 * 1024 * 1024) throw new Error("That image is over 2 MB.");
-        return "data:" + type + ";base64," + buf.toString("base64");
-    } catch (err) {
-        if (err && err.name === "AbortError") throw new Error("The image took too long to download.");
-        throw err;
-    } finally {
-        clearTimeout(timer);
-    }
+    const res = await httpGet(parsed.href, { timeout: 10000, maxBytes: 2 * 1024 * 1024, tooBig: "That image is over 2 MB.", timeoutText: "The image took too long to download." });
+    if (res.status < 200 || res.status >= 300) throw new Error("The server answered " + res.status + ".");
+    const type = String(res.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (!type.startsWith("image/")) throw new Error("That link isn't an image.");
+    return "data:" + type + ";base64," + res.body.toString("base64");
 }
 
 function readSettings() {

@@ -1,3 +1,2 @@
-- **Works with Discord's newest builds:** recent Discord versions only load `app.asar`, which broke installing. iDiscord now keeps Discord's original as `_app.asar` and installs a small `app.asar` of its own, the same approach other client mods use.
-- **Survives Discord updates:** when Discord installs an update, iDiscord installs itself into the new version automatically.
-- **Installer:** Repair upgrades older iDiscord installs to the new method, and Uninstall restores Discord exactly.
+- **Updates work inside Discord:** checking for and downloading updates failed with "Failed to fetch", because Discord's page doesn't allow connections to GitHub. iDiscord's downloads (updates, Marketplace, Translate and images) now go through Discord's built-in Node network module instead.
+- **Works with Discord's newest builds,** and stays installed when Discord updates itself (from 0.2.3).

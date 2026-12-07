@@ -17,22 +17,35 @@ fs.writeFileSync(path.join(root, "src", "plugins", "old-removed.js"), "//old");
 fs.writeFileSync(path.join(root, "src", "plugins", "kept.js"), "//v1");
 const dataDir = path.join(process.env.APPDATA, "iDiscord");
 
-// Fake network
+// Fake network: Node's https module, which the preload uses (the page's fetch isn't allowed to
+// reach GitHub inside Discord). served[url] is a body string or { status, headers, body }.
 const served = {};
 const requested = [];
-global.fetch = async (url, opts) => {
+const { Readable } = require("stream");
+const https = require("https");
+https.get = (url, opts, cb) => {
     requested.push(url);
-    if (!(url in served)) return { ok: false, status: 404 };
-    const body = served[url];
-    return { ok: true, status: 200, text: async () => body, headers: { get: () => null } };
+    if (typeof opts === "function") cb = opts;
+    // Page fetch must never be used from the preload.
+    const entry = url in served ? served[url] : { status: 404, body: "" };
+    const r = typeof entry === "string" ? { status: 200, headers: {}, body: entry } : entry;
+    const res = Readable.from([Buffer.from(r.body || "")]);
+    res.statusCode = r.status; res.headers = r.headers || {};
+    const req = { on() { return req; }, setTimeout() { return req; }, destroy() {} };
+    setImmediate(() => cb(res));
+    return req;
 };
+global.fetch = () => { throw new Error("the preload must not use the page's fetch"); };
+// GitHub's download links redirect to its file servers.
+const redirect = (from, to) => { served[from] = { status: 302, headers: { location: to }, body: "" }; };
 const bundle = { version: "0.2.0", files: {
     "package.json": JSON.stringify({ version: "0.2.0" }),
     "src/renderer/renderer.js": "//new renderer", "src/loader/preload.js": "//new preload", "src/plugins/kept.js": "//v2" } };
 served["https://api.github.com/repos/ripjoiner/iDiscord/releases/latest"] = JSON.stringify({
     tag_name: "v0.2.0", body: "Notes", html_url: "https://github.com/ripjoiner/iDiscord/releases/tag/v0.2.0",
     assets: [{ name: "idiscord-update.json", browser_download_url: "https://github.com/ripjoiner/iDiscord/releases/download/v0.2.0/idiscord-update.json" }] });
-served["https://github.com/ripjoiner/iDiscord/releases/download/v0.2.0/idiscord-update.json"] = JSON.stringify(bundle);
+redirect("https://github.com/ripjoiner/iDiscord/releases/download/v0.2.0/idiscord-update.json", "https://release-assets.githubusercontent.com/x/idiscord-update.json");
+served["https://release-assets.githubusercontent.com/x/idiscord-update.json"] = JSON.stringify(bundle);
 
 function loadPreload() {
     for (const k of Object.keys(require.cache)) if (k.includes(path.join("src", "loader", "preload.js"))) delete require.cache[k];
@@ -80,24 +93,21 @@ function loadPreload() {
     const apiUrl = "https://api.github.com/repos/ripjoiner/iDiscord/releases/latest";
     const savedApi = served[apiUrl];
     delete served[apiUrl];
-    const plainFetch = global.fetch;
-    global.fetch = async (url, opts) => url === "https://github.com/ripjoiner/iDiscord/releases/latest"
-        ? { ok: false, status: 302, headers: { get: k => k === "location" ? "https://github.com/ripjoiner/iDiscord/releases/tag/v0.2.0" : null } }
-        : plainFetch(url, opts);
+    redirect("https://github.com/ripjoiner/iDiscord/releases/latest", "https://github.com/ripjoiner/iDiscord/releases/tag/v0.2.0");
     const viaSite = await n.checkUpdate();
     assert.strictEqual(viaSite.latest, "0.2.0");
     assert.strictEqual(viaSite.asset, "https://github.com/ripjoiner/iDiscord/releases/download/v0.2.0/idiscord-update.json");
     assert.deepStrictEqual(await n.installUpdate(), { from: "0.1.0", to: "0.2.0" }, "installs without the API");
-    global.fetch = plainFetch;
+    assert.ok(requested.includes("https://release-assets.githubusercontent.com/x/idiscord-update.json"), "followed GitHub's redirect to the file");
     served[apiUrl] = savedApi;
 
     // A bundle that tries to write outside the allowed files is refused, and nothing is written.
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "0.1.0" }));
-    served["https://github.com/ripjoiner/iDiscord/releases/download/v0.2.0/idiscord-update.json"] = JSON.stringify({
+    served["https://release-assets.githubusercontent.com/x/idiscord-update.json"] = JSON.stringify({
         version: "0.2.0", files: Object.assign({}, bundle.files, { "../../evil.js": "x" }) });
     await assert.rejects(n.installUpdate(), /unexpected file/);
     assert.strictEqual(fs.existsSync(path.join(tmp, "evil.js")), false);
-    served["https://github.com/ripjoiner/iDiscord/releases/download/v0.2.0/idiscord-update.json"] = JSON.stringify({ version: "0.2.0", files: { "package.json": "{}" } });
+    served["https://release-assets.githubusercontent.com/x/idiscord-update.json"] = JSON.stringify({ version: "0.2.0", files: { "package.json": "{}" } });
     await assert.rejects(n.installUpdate(), /incomplete/);
 
     // ---- themes you import
