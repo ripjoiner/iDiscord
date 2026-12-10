@@ -65,7 +65,8 @@ globalThis.document = {
     getElementById: id => findById(html, id),
     addEventListener() {}
 };
-globalThis.MutationObserver = function (cb) { this.observe = function () {}; };
+globalThis.MutationObserver = function (cb) { this.observe = function () {}; this.disconnect = function () {}; };
+globalThis.ResizeObserver = function (cb) { this.observe = function () {}; this.unobserve = function () {}; this.disconnect = function () {}; };
 globalThis.window = globalThis;
 let stored = {};
 globalThis.iDiscordNative = Object.assign({}, api, { getSettings: () => stored, setSettings: o => { stored = o; return true; }, log() {} });
@@ -92,7 +93,32 @@ mod.store.set("reduceMotion", true);
 assert.strictEqual(html.attrs["data-idiscord-motion"], "reduced");
 mod.store.set("reduceMotion", false);
 mod.store.set("perfMode", "quality");
-assert.ok(document.getElementById("idiscord-refract") || document.getElementById("idiscord-filters"), "refraction filter injected");
+assert.strictEqual(html.attrs["data-idiscord-liquid"], "on", "liquid glass on at Quality");
+assert.ok(document.getElementById("idiscord-lenses"), "lens filter container injected");
+mod.store.set("perfMode", "balanced");
+assert.strictEqual(html.attrs["data-idiscord-liquid"], undefined, "liquid glass off below Quality");
+assert.strictEqual(document.getElementById("idiscord-lenses"), null, "lens filters removed below Quality");
+mod.store.set("perfMode", "quality");
+assert.strictEqual(html.attrs["data-idiscord-liquid"], "on");
+
+// ---- lens maps: the bevel bends inward, the middle is flat, highlights sit on the rim
+{
+    const W = 200, H = 120, m = mod._lensMaps(W, H, 24, 20);
+    const at = (a, x, y, c) => a[(y * W + x) * 4 + c];
+    // centre: no bend, no highlight
+    assert.ok(Math.abs(at(m.disp, 100, 60, 0) - 128) <= 3 && Math.abs(at(m.disp, 100, 60, 1) - 128) <= 3, "centre is flat");
+    assert.ok(at(m.spec, 100, 60, 3) < 30, "centre has no highlight");
+    // left edge samples from the right (inward): R above neutral; right edge the opposite
+    assert.ok(at(m.disp, 3, 60, 0) > 150, "left bevel bends inward");
+    assert.ok(at(m.disp, W - 4, 60, 0) < 106, "right bevel bends inward");
+    assert.ok(at(m.disp, 100, 3, 1) > 150, "top bevel bends inward");
+    // rim is lit, outside the rounded corner is untouched
+    assert.ok(at(m.spec, 100, 1, 3) > 60, "top rim is lit");
+    assert.strictEqual(at(m.spec, 0, 0, 3), 0, "outside the corner: nothing");
+    assert.strictEqual(at(m.disp, 0, 0, 0), 128, "outside the corner: no bend");
+    // the light comes from the top: the top rim is brighter than the bottom rim
+    assert.ok(at(m.spec, 100, 1, 3) > at(m.spec, 100, H - 2, 3), "top-lit");
+}
 
 mod.store.set("wallpaper", "lagoon");
 assert.strictEqual(html.attrs["data-idiscord-wallpaper"], "lagoon", "wallpaper switches live");
@@ -120,7 +146,7 @@ const appearance = section.buildLayout().find(e => e.key === "idiscord_appearanc
 assert.strictEqual(appearance.useTitle(), "Appearance");
 const Page = appearance.buildLayout()[0].buildLayout()[0].buildLayout()[0].Component;
 const out = renderToString(React.createElement(Page));
-for (const text of ["Liquid Glass", "Stock Discord", "Dusk", "Lagoon", "Graphite", "Refraction", "Reduce transparency", "Reload themes"]) {
+for (const text of ["Liquid Glass", "Stock Discord", "Dusk", "Lagoon", "Graphite", "Liquid glass", "Reduce transparency", "Reload themes"]) {
     assert.ok(out.includes(text), "appearance page shows " + text);
 }
 assert.ok(renderToString(appearance.icon()).includes("<svg"));

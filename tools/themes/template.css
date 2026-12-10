@@ -24,6 +24,7 @@
  * iDiscord sets on <html>:
  *   data-idiscord-wallpaper     dusk | lagoon | graphite | none
  *   data-idiscord-refraction    on | off
+ *   data-idiscord-liquid        on when floating surfaces are liquid-glass lenses
  *   data-idiscord-transparency  reduced | full
  */
 
@@ -323,14 +324,12 @@
     display: none !important;
 }
 
-/* Refraction: a slight lens bend on small floating glass (SVG filter injected by iDiscord). */
-html[data-idiscord-refraction="on"]{{SCOPE_TAIL}} :is(
-    [class^="menu_"], [class*=" menu_"],
-    [class^="popout_"], [class*=" popout_"],
-    .user-profile-popout
-) {
-    -webkit-backdrop-filter: url(#idiscord-refract) var(--ig-material);
-    backdrop-filter: url(#idiscord-refract) var(--ig-material);
+/* Liquid glass (Quality level, Refraction on): iDiscord turns floating surfaces into lenses that
+   bend and colour-split what's behind them, with highlights on the curved edge. A lens only reads
+   when you can see through it, so these surfaces get a clearer tint than frosted glass. */
+html[data-idiscord-liquid="on"]{{SCOPE_TAIL}},
+html[data-idiscord-liquid="on"]{{SCOPE_TAIL}} {{NESTED}} {
+{{LIQUID_TOKENS}}
 }
 
 /* ============================================================ performance */

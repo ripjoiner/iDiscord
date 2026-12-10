@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+- Real liquid glass. Menus, popouts, tooltips, the account panel and the sidebar are now lenses with a curved edge: what's behind them bends inward at the rim, splits slightly into colour, and the edge catches light from above. The centre stays clear, with only a light blur.
+- Each lens is built to the exact size and corner radius of its surface and runs on the GPU. Quality level only; Balanced and Light are unchanged.
+
 ## 0.3.1
 - Restart Discord button after an update.
 - Release notes in the Updates section show as a clean list.

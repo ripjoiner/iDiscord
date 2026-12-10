@@ -134,7 +134,6 @@
     // Appearance: theme CSS, wallpaper, glass options
     // ---------------------------------------------------------------------------------------
     var STYLE_ID = "idiscord-theme";
-    var FILTERS_ID = "idiscord-filters";
 
     var WALLPAPERS = [
         { id: "dusk", name: "Dusk", preview: "radial-gradient(120% 90% at 12% 8%, #3a2a6b, transparent 55%), radial-gradient(90% 80% at 92% 20%, #6b2f4f, transparent 52%), radial-gradient(110% 90% at 70% 100%, #1d3b6b, transparent 60%), #0e0f16" },
@@ -172,23 +171,200 @@
         headObserver.observe(document.head, { childList: true });
     }
 
-    // SVG filter used by the theme's refraction rule: backdrop-filter: url(#idiscord-refract).
-    // Low-frequency noise displaces the backdrop a little, which reads as glass bending light.
-    function ensureFilters() {
-        if (document.getElementById(FILTERS_ID) || !document.body) return;
-        var NS = "http://www.w3.org/2000/svg";
-        function el(tag, attrs) {
-            var node = document.createElementNS(NS, tag);
-            for (var k in attrs) node.setAttribute(k, attrs[k]);
-            return node;
+    // ---------------------------------------------------------------------------------------
+    // Liquid glass
+    // ---------------------------------------------------------------------------------------
+    // Each floating glass surface becomes a lens, following the model of ybouane/liquidglass:
+    // a rounded rectangle whose edge is a curved bevel. Content behind the bevel is bent inward
+    // (refraction), its colours split slightly at the rim (chromatic aberration), and light catches
+    // the curve (specular highlights, rim light, fresnel). Instead of re-rendering the page in
+    // WebGL, iDiscord bakes the lens into two small images per surface size, a displacement map and
+    // a highlight map, and applies them with an SVG filter on backdrop-filter, which Chromium runs
+    // on the GPU. Only at the Quality performance level.
+    var LIQUID = {
+        refraction: 1.0,   // how strongly the bevel bends what's behind it
+        chroma: 0.16,      // colour split at the rim (fraction of the bend)
+        specular: 0.55,    // highlights where light catches the curve
+        edge: 0.7,         // rim light and inner stroke
+        fresnel: 0.5,      // brightening at grazing angles
+        saturation: 1.6
+    };
+    // What becomes glass, with its blur (px) and how deep its bevel is (px, capped by size).
+    var LIQUID_TARGETS = [
+        { sel: '[class^="panels_"],[class*=" panels_"]', blur: 3, bevel: 24 },
+        { sel: '[class^="menu_"],[class*=" menu_"]', blur: 2.5, bevel: 18 },
+        { sel: '[class^="popout_"],[class*=" popout_"]', blur: 3, bevel: 22 },
+        { sel: '[class^="tooltip_"],[class*=" tooltip_"]', blur: 1.5, bevel: 12 },
+        { sel: ':is([class^="base_"],[class*=" base_"])>:is([class^="content_"],[class*=" content_"])>:is([class^="sidebar_"],[class*=" sidebar_"])', blur: 6, bevel: 28 }
+    ];
+    var LIQUID_MAX_AREA = 1400 * 1000; // bigger surfaces keep the plain blur
+
+    function rrSDF(px, py, bx, by, r) {
+        var qx = Math.abs(px) - bx + r, qy = Math.abs(py) - by + r;
+        return Math.min(Math.max(qx, qy), 0) + Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) - r;
+    }
+    // Builds the displacement map and the highlight map for one surface size.
+    // Returns { dispUrl, specUrl, scale }.
+    function lensMaps(w, h, radius, bevel) {
+        var hw = w / 2, hh = h / 2, r = Math.min(radius, hw, hh);
+        var zR = Math.max(4, Math.min(bevel, Math.min(hw, hh) * 0.6));
+        var R = LIQUID.refraction, refrPow = 1 - 1 / 1.5;
+        var maxOff = zR * 1.4, scale = maxOff * 2;
+        var disp = new Uint8ClampedArray(w * h * 4), spec = new Uint8ClampedArray(w * h * 4);
+        var maxD = Math.min(hw, hh);
+        // Light directions in screen space (y down), from the library's four-light setup.
+        function nrm(x, y, z) { var l = Math.hypot(x, y, z); return [x / l, y / l, z / l]; }
+        var L1 = nrm(0.4, -0.7, 1), H1 = nrm(L1[0], L1[1], L1[2] + 1);
+        var L2 = nrm(-0.3, 0.5, 1), H2 = nrm(L2[0], L2[1], L2[2] + 1);
+        var L3 = nrm(0.1, -0.3, 1);
+        var L4 = nrm(0, -0.9, 0.4), H4 = nrm(L4[0], L4[1], L4[2] + 1);
+        for (var y = 0; y < h; y++) {
+            for (var x = 0; x < w; x++) {
+                var px = x + 0.5 - hw, py = y + 0.5 - hh;
+                var sdf = rrSDF(px, py, hw, hh, r);
+                var i = (y * w + x) * 4;
+                var d = -sdf;
+                var ox = 0, oy = 0, a = 0;
+                if (d > 0) {
+                    // Direction into the shape (gradient of the inside distance).
+                    var gx = -(rrSDF(px + 1, py, hw, hh, r) - rrSDF(px - 1, py, hw, hh, r)) / 2;
+                    var gy = -(rrSDF(px, py + 1, hw, hh, r) - rrSDF(px, py - 1, hw, hh, r)) / 2;
+                    // Slope of the half-circle bevel: steep at the edge, flat past zR.
+                    var slope = d >= zR ? 0 : Math.min(6, (zR - d) / Math.sqrt(d * (2 * zR - d)));
+                    var hx = slope * gx, hy = slope * gy;
+                    var depth = Math.min(1, d / zR);
+                    // Biconvex refraction: entry + exit surface, plus a slight pull toward the centre.
+                    ox = hx * refrPow * 2 * R * 16 + (-px / hw) * R * 5 * depth;
+                    oy = hy * refrPow * 2 * R * 16 + (-py / hh) * R * 5 * depth;
+                    var m = Math.hypot(ox, oy);
+                    if (m > maxOff) { ox *= maxOff / m; oy *= maxOff / m; }
+                    // Lighting on the bevel's surface normal.
+                    var N = nrm(-hx, -hy, 1);
+                    function dot(v) { return Math.max(0, N[0] * v[0] + N[1] * v[1] + N[2] * v[2]); }
+                    var specT = (Math.pow(dot(H1), 90) + Math.pow(dot(H2), 50) * 0.3 + Math.pow(dot(L3), 6) * 0.1 + Math.pow(dot(H4), 120) * 0.6) * LIQUID.specular;
+                    var edge = Math.max(0, Math.min(1, 1 - d / (maxD * 0.35)));
+                    var stroke = (d <= 2.5 ? 1 : 0) * Math.min(1, d / 1) * (0.4 + 0.6 * (0.5 + 0.5 * (-py / hh)));
+                    var glow = Math.max(0, 1 - d / 5) * 0.15 * LIQUID.edge;
+                    var fres = Math.pow(1 - Math.abs(N[2]), 4) * LIQUID.fresnel;
+                    a = specT * 0.9 + edge * LIQUID.edge * 0.08 + glow + stroke * LIQUID.edge * 0.5 + fres * 0.35;
+                }
+                disp[i] = 128 + Math.round(ox / scale * 255);
+                disp[i + 1] = 128 + Math.round(oy / scale * 255);
+                disp[i + 2] = 128;
+                disp[i + 3] = 255;
+                spec[i] = spec[i + 1] = spec[i + 2] = 255;
+                spec[i + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
+            }
         }
-        var svg = el("svg", { id: FILTERS_ID, width: "0", height: "0", "aria-hidden": "true", style: "position:absolute;width:0;height:0;pointer-events:none" });
-        var filter = el("filter", { id: "idiscord-refract", x: "0", y: "0", width: "100%", height: "100%", "color-interpolation-filters": "sRGB" });
-        filter.appendChild(el("feTurbulence", { type: "fractalNoise", baseFrequency: "0.006 0.009", numOctaves: "2", seed: "4", result: "noise" }));
-        filter.appendChild(el("feGaussianBlur", { "in": "noise", stdDeviation: "3", result: "soft" }));
-        filter.appendChild(el("feDisplacementMap", { "in": "SourceGraphic", in2: "soft", scale: "22", xChannelSelector: "R", yChannelSelector: "G" }));
-        svg.appendChild(filter);
-        document.body.appendChild(svg);
+        return { disp: disp, spec: spec, scale: scale };
+    }
+    function bakeLens(w, h, radius, bevel) {
+        var m = lensMaps(w, h, radius, bevel);
+        function toUrl(data) {
+            var c = document.createElement("canvas");
+            c.width = w; c.height = h;
+            c.getContext("2d").putImageData(new ImageData(data, w, h), 0, 0);
+            return c.toDataURL("image/png");
+        }
+        return { dispUrl: toUrl(m.disp), specUrl: toUrl(m.spec), scale: m.scale };
+    }
+
+    var liquid = { on: false, svg: null, lenses: {}, order: [], tracked: new Map(), ro: null, mo: null, timer: null };
+    var SVGNS = "http://www.w3.org/2000/svg";
+    function svgEl(tag, attrs) {
+        var n = document.createElementNS(SVGNS, tag);
+        for (var k in attrs) n.setAttribute(k, attrs[k]);
+        return n;
+    }
+    // One <filter> per size: blur, bend each colour channel a little differently, recombine,
+    // lift saturation, then lay the highlights on top.
+    function lensFor(w, h, radius, target) {
+        var key = w + "x" + h + "r" + radius + "b" + target.blur + "z" + target.bevel;
+        if (liquid.lenses[key]) return liquid.lenses[key];
+        var baked = bakeLens(w, h, radius, target.bevel);
+        var id = "idiscord-lens-" + liquid.order.length + "-" + w + "x" + h;
+        var f = svgEl("filter", { id: id, x: "0", y: "0", width: String(w), height: String(h), filterUnits: "userSpaceOnUse", primitiveUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB" });
+        f.appendChild(svgEl("feGaussianBlur", { "in": "SourceGraphic", stdDeviation: String(target.blur), edgeMode: "duplicate", result: "blur" }));
+        f.appendChild(svgEl("feImage", { href: baked.dispUrl, x: "0", y: "0", width: String(w), height: String(h), preserveAspectRatio: "none", result: "map" }));
+        var c = LIQUID.chroma;
+        [["r", 1 + c, "1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"], ["g", 1, "0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0"], ["b", 1 - c, "0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0"]].forEach(function (ch) {
+            f.appendChild(svgEl("feDisplacementMap", { "in": "blur", in2: "map", scale: String(baked.scale * ch[1]), xChannelSelector: "R", yChannelSelector: "G", result: "d" + ch[0] }));
+            f.appendChild(svgEl("feColorMatrix", { "in": "d" + ch[0], type: "matrix", values: ch[2], result: ch[0] }));
+        });
+        f.appendChild(svgEl("feBlend", { "in": "r", in2: "g", mode: "screen", result: "rg" }));
+        f.appendChild(svgEl("feBlend", { "in": "rg", in2: "b", mode: "screen", result: "rgb" }));
+        f.appendChild(svgEl("feColorMatrix", { "in": "rgb", type: "saturate", values: String(LIQUID.saturation), result: "glass" }));
+        f.appendChild(svgEl("feImage", { href: baked.specUrl, x: "0", y: "0", width: String(w), height: String(h), preserveAspectRatio: "none", result: "spec" }));
+        f.appendChild(svgEl("feComposite", { "in": "spec", in2: "glass", operator: "over" }));
+        liquid.svg.appendChild(f);
+        liquid.lenses[key] = id;
+        liquid.order.push(key);
+        // Keep the number of baked sizes small.
+        while (liquid.order.length > 40) {
+            var old = liquid.order.shift(), oldId = liquid.lenses[old];
+            delete liquid.lenses[old];
+            var node = document.getElementById(oldId);
+            if (node) node.remove();
+        }
+        return id;
+    }
+    function lensUp(el) {
+        var t = liquid.tracked.get(el);
+        if (!t || !el.isConnected) return;
+        // Layout size, not the on-screen box: Discord scales menus in as they open, and the lens
+        // should be built once for the final size rather than for every animation frame.
+        var w = el.offsetWidth, h = el.offsetHeight;
+        if (w < 8 || h < 8 || w * h > LIQUID_MAX_AREA) { el.style.removeProperty("backdrop-filter"); return; }
+        var radius = Math.round(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 12);
+        var id = lensFor(w, h, radius, t.target);
+        if (t.id !== id) {
+            t.id = id;
+            el.style.setProperty("backdrop-filter", "url(#" + id + ")", "important");
+            el.style.setProperty("-webkit-backdrop-filter", "url(#" + id + ")", "important");
+        }
+    }
+    function lensScan() {
+        if (!liquid.on) return;
+        LIQUID_TARGETS.forEach(function (target) {
+            var list;
+            try { list = document.querySelectorAll(target.sel); } catch (_) { return; }
+            for (var i = 0; i < list.length; i++) {
+                var el = list[i];
+                if (liquid.tracked.has(el)) continue;
+                if (el.closest && el.closest("[class*=\"modal_\"]") && !/menu_|popout_|tooltip_/.test(el.className)) continue;
+                liquid.tracked.set(el, { target: target, id: null });
+                liquid.ro.observe(el);
+                lensUp(el);
+            }
+        });
+        liquid.tracked.forEach(function (t, el) { if (!el.isConnected) { liquid.ro.unobserve(el); liquid.tracked.delete(el); } });
+    }
+    function startLiquid() {
+        if (liquid.on || typeof ResizeObserver === "undefined" || !document.body) return;
+        liquid.on = true;
+        liquid.svg = svgEl("svg", { id: "idiscord-lenses", width: "0", height: "0", "aria-hidden": "true", style: "position:absolute;width:0;height:0;pointer-events:none" });
+        document.body.appendChild(liquid.svg);
+        liquid.ro = new ResizeObserver(function (entries) { entries.forEach(function (e) { lensUp(e.target); }); });
+        // New menus, popouts and tooltips appear all the time; look for them when the page changes.
+        liquid.mo = new MutationObserver(function () {
+            if (liquid.timer) return;
+            liquid.timer = setTimeout(function () { liquid.timer = null; lensScan(); }, 16);
+        });
+        liquid.mo.observe(document.body, { childList: true, subtree: true });
+        document.documentElement.setAttribute("data-idiscord-liquid", "on");
+        lensScan();
+        log("liquid glass on");
+    }
+    function stopLiquid() {
+        if (!liquid.on) return;
+        liquid.on = false;
+        if (liquid.mo) liquid.mo.disconnect();
+        if (liquid.ro) liquid.ro.disconnect();
+        liquid.tracked.forEach(function (t, el) { el.style.removeProperty("backdrop-filter"); el.style.removeProperty("-webkit-backdrop-filter"); });
+        liquid.tracked.clear();
+        if (liquid.svg) liquid.svg.remove();
+        liquid.svg = null; liquid.lenses = {}; liquid.order = [];
+        document.documentElement.removeAttribute("data-idiscord-liquid");
     }
 
     // ---------------------------------------------------------------------------------------
@@ -310,6 +486,7 @@
 
             var style = document.getElementById(STYLE_ID);
             if (!theme) {
+                stopLiquid();
                 if (style) style.remove();
                 root.removeAttribute("data-idiscord-theme");
                 root.removeAttribute("data-idiscord-wallpaper");
@@ -332,7 +509,8 @@
             if (style.textContent !== theme.css) style.textContent = theme.css;
             if (style.parentNode !== document.head || document.head.lastElementChild !== style) document.head.appendChild(style);
             keepStyleLast(style);
-            if (refraction) ensureFilters();
+            // Liquid glass: Glass themes at the Quality level, with Refraction on.
+            if (refraction && theme && /glass/i.test(theme.id || "")) startLiquid(); else stopLiquid();
             diag("theme", "applied theme '" + theme.id + "', wallpaper=" + (s.wallpaper || "dusk") + ", refraction=" + !!s.refraction);
         } catch (e) {
             fail("applyAppearance", e);
@@ -1891,8 +2069,8 @@
 
                 h(Heading, null, "Glass"),
                 h(Group, null, h(Row, {
-                    title: "Refraction",
-                    description: "Floating menus and popouts slightly bend what's behind them. Uses more GPU.",
+                    title: "Liquid glass",
+                    description: "Menus, popouts, tooltips and the account panel become lenses: their curved edges bend and catch light. Quality level only.",
                     control: h(Toggle, { checked: settings.refraction, onChange: function (v) { update("refraction", v); } })
                 }),
                 h(Row, {
@@ -2276,7 +2454,7 @@
             }
             var MODES = [["auto", "Automatic"], ["quality", "Quality"], ["balanced", "Balanced"], ["light", "Light"]];
             var LEVEL_TEXT = {
-                quality: "All glass effects: blur everywhere and refraction on menus.",
+                quality: "All glass effects: blur everywhere and liquid glass lenses.",
                 balanced: "Blur only on menus and tooltips. The big panels use clear, unblurred glass, which looks almost the same and costs far less.",
                 light: "No blur or transparency anywhere. Solid panels. Best for older PCs, laptops on battery, and games running beside Discord."
             };
@@ -2816,6 +2994,8 @@
         buildLayout: buildLayout, state: state, store: store,
         applyAppearance: applyAppearance, reloadThemes: reloadThemes,
         perfLevel: perfLevel,
+        _lensMaps: lensMaps,
+        _liquid: function () { return liquid; },
         definePlugin: definePlugin,
         _beginCommunity: beginCommunity,
         _endCommunity: endCommunity,
