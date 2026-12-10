@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.3
+- The dock's strip now shows your theme behind it (Liquid Glass wallpapers, Discord colour themes, light or dark mode) instead of black.
+
 ## 0.5.2
 - Fixed: the dock still appeared at the top of the window. Discord rewrites the page's root style, which erased the dock's sizes; they now live in iDiscord's own stylesheet.
 

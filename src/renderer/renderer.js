@@ -480,7 +480,9 @@
 
     var DOCK_CSS = [
         'html[data-idiscord-dock="on"] :is([class^="guilds_"],[class*=" guilds_"]){display:none!important}',
-        'html[data-idiscord-dock="on"] [data-idiscord-dock-host]{position:relative;padding-bottom:var(--idiscord-dock-space,76px)!important;box-sizing:border-box}',
+        // The dock's strip shows whatever is behind the app (the theme's wallpaper, a Discord colour
+        // theme, or Discord's own frame colour), the same as the title bar, so it blends with any theme.
+        'html[data-idiscord-dock="on"] [data-idiscord-dock-host]{position:relative;padding-bottom:var(--idiscord-dock-space,76px)!important;box-sizing:border-box;background:transparent!important}',
         '#idiscord-dock{position:absolute;left:0;right:0;bottom:var(--idiscord-dock-margin,8px);display:flex;justify-content:center;pointer-events:none;z-index:50}',
         '#idiscord-dock-bar{pointer-events:auto;display:flex;align-items:flex-end;height:var(--idiscord-dock-h,60px);box-sizing:border-box;padding:0 var(--idiscord-dock-pad,6px) var(--idiscord-dock-floor,10px);gap:var(--idiscord-dock-gap,6px);border-radius:22px;',
         'background:var(--idiscord-dock-tint,rgba(38,38,46,.32));-webkit-backdrop-filter:blur(14px) saturate(1.7);backdrop-filter:blur(14px) saturate(1.7);',

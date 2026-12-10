@@ -1,3 +1,3 @@
-## Dock fix
+## Dock blends in
 
-- Fixed: the dock appeared at the top of the window with its icons squeezed together. It now sits at the bottom, with its own space above the message box.
+- The area behind the dock now shows your theme instead of black: Liquid Glass wallpapers, Discord's colour themes, and light or dark mode all carry through, the same as the title bar.
