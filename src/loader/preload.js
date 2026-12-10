@@ -7,6 +7,20 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
+// Full screen state from the main process; the page reads it through isFullScreen() and hears
+// about changes through a plain DOM event (DOM events cross into the page's world).
+let fullScreenState = null;
+try {
+    const { ipcRenderer } = require("electron");
+    if (ipcRenderer && ipcRenderer.on) {
+        ipcRenderer.on("idiscord:fullscreen-state", (_e, on) => {
+            fullScreenState = !!on;
+            try { window.dispatchEvent(new Event("idiscord-fullscreen")); } catch (_) {}
+        });
+        if (ipcRenderer.send) setTimeout(() => { try { ipcRenderer.send("idiscord:fullscreen-ask"); } catch (_) {} }, 1500);
+    }
+} catch (_) {}
+
 const dataDir = path.join(process.env.APPDATA || path.join(os.homedir(), ".config"), "iDiscord");
 const settingsFile = path.join(dataDir, "settings.json");
 const logFile = path.join(dataDir, "loader.log");
@@ -325,6 +339,7 @@ contextBridge.exposeInMainWorld("iDiscordNative", {
     // Restarts Discord (used after an update). Handled by the loader in the main process.
     relaunch: () => { try { require("electron").ipcRenderer.send("idiscord:relaunch"); } catch (_) {} },
     setFullScreen: on => { try { require("electron").ipcRenderer.send("idiscord:fullscreen", !!on); } catch (_) {} },
+    isFullScreen: () => fullScreenState,
     // Opens iDiscord's own folder or log in Explorer. Only these two places, nothing else.
     openPath: which => {
         try {

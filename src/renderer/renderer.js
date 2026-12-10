@@ -989,7 +989,10 @@
         return null;
     }
     function isFullScreen() {
+        try { if (native && native.isFullScreen) { var st = native.isFullScreen(); if (st === true || st === false) return st; } } catch (_) {}
         if (typeof screen === "undefined" || !screen) return false;
+        // Window size in screen units (unaffected by Discord's zoom level).
+        if (window.outerWidth && window.outerHeight) return Math.abs(window.outerWidth - screen.width) <= 2 && Math.abs(window.outerHeight - screen.height) <= 2;
         return Math.abs(window.innerWidth - screen.width) <= 2 && Math.abs(window.innerHeight - screen.height) <= 2;
     }
     function fsUpdate() {
@@ -1022,6 +1025,7 @@
         if (fsBar.started || typeof window === "undefined" || !window.addEventListener) return;
         fsBar.started = true;
         window.addEventListener("resize", function () { setTimeout(fsUpdate, 60); });
+        window.addEventListener("idiscord-fullscreen", function () { setTimeout(fsUpdate, 30); });
         document.addEventListener("mousemove", function (e) {
             if (!fsBar.on) return;
             var inBar = fsBar.bar && fsBar.bar.contains(e.target);
@@ -2619,13 +2623,21 @@
                 return part;
             });
         }
+        // Release notes: headings, bullet lists and paragraphs, in any mix.
         function Notes(props) {
             var lines = String(props.text || "").split(/\r?\n/).filter(function (l) { return l.trim(); });
-            var bullets = lines.filter(function (l) { return /^\s*[-*]\s+/.test(l); });
-            if (bullets.length === lines.length) {
-                return h("ul", { className: "idc-notes" }, lines.map(function (l, i) { return h("li", { key: i }, inlineMd(l.replace(/^\s*[-*]\s+/, ""))); }));
-            }
-            return h("div", { className: "idc-notes" }, lines.map(function (l, i) { return h("p", { key: i }, inlineMd(l.replace(/^#+\s*/, ""))); }));
+            var out = [], list = null;
+            lines.forEach(function (l, i) {
+                if (/^\s*[-*]\s+/.test(l)) {
+                    if (!list) { list = []; out.push(h("ul", { key: "u" + i, className: "idc-notes" }, list)); }
+                    list.push(h("li", { key: i }, inlineMd(l.replace(/^\s*[-*]\s+/, ""))));
+                    return;
+                }
+                list = null;
+                if (/^#+\s+/.test(l)) out.push(h("div", { key: i, className: "idc-notes-h", style: { fontWeight: 600, margin: "4px 0 6px" } }, inlineMd(l.replace(/^#+\s*/, ""))));
+                else out.push(h("p", { key: i }, inlineMd(l)));
+            });
+            return h("div", { className: "idc-notes" }, out);
         }
 
         function BackupGroup() {

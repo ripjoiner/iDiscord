@@ -108,6 +108,12 @@ try {
                         });
                         this._idiscordUserFull = () => { userChoice = true; };
                     }
+                    // Tell the page when full screen changes, so it can hide Discord's title bar.
+                    const tell = () => { try { this.webContents.send("idiscord:fullscreen-state", this.isFullScreen()); } catch (_) {} };
+                    this.on("enter-full-screen", tell);
+                    this.on("leave-full-screen", tell);
+                    this.webContents.on("did-finish-load", () => setTimeout(tell, 500));
+                    this.webContents.on("ipc-message", (event, channel) => { if (channel === "idiscord:fullscreen-ask") tell(); });
                     this.webContents.on("before-input-event", (event, input) => {
                         if (input.type === "keyDown" && input.key === "F11" && !input.control && !input.alt && !input.meta && !input.shift) {
                             event.preventDefault();

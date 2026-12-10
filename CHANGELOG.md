@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.7
+- Fixed: the title bar didn't hide in full screen when Discord's zoom level wasn't 100%. iDiscord now asks Discord's window directly.
+- Release notes show headings and bullet lists properly.
+
 ## 0.5.6
 - In full screen, Discord's title bar hides like a Mac app's and slides down when you move the pointer to the top edge.
 

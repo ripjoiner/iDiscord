@@ -1,3 +1,4 @@
-## True full screen
+## Full screen fix
 
-- In full screen, Discord's title bar now hides, like a Mac app in full screen. Move the pointer to the top edge to bring it back.
+- Fixed: Discord's title bar stayed visible in full screen. It now hides, and slides down when you move the pointer to the top edge.
+- Release notes in this section show as a proper list.
