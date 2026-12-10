@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.6
+- In full screen, Discord's title bar hides like a Mac app's and slides down when you move the pointer to the top edge.
+
 ## 0.5.5
 - Fixed: Discord still didn't open in full screen. Discord turns full screen off for its window and restores its saved size while starting; iDiscord now allows full screen and re-applies it if Discord undoes it.
 

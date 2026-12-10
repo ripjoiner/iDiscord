@@ -964,6 +964,76 @@
     }
 
     // ---------------------------------------------------------------------------------------
+    // Full screen title bar
+    // ---------------------------------------------------------------------------------------
+    // Discord draws its own title bar, so in full screen it would stay on screen. Like a Mac app in
+    // full screen, it hides and slides down when the pointer reaches the top edge.
+    var fsBar = { on: false, bar: null, timer: 0, hideT: 0, style: null };
+    var FS_CSS = [
+        'html[data-idiscord-full="on"] [data-idiscord-titlebar]{position:fixed!important;top:0;left:0;right:0;z-index:1001;transform:translateY(-100%);transition:transform .22s cubic-bezier(.2,.8,.2,1),box-shadow .22s;',
+        'background:var(--idiscord-fsbar-bg,rgba(30,30,36,.72))!important;-webkit-backdrop-filter:blur(18px) saturate(1.6);backdrop-filter:blur(18px) saturate(1.6)}',
+        'html[data-idiscord-full="on"][data-idiscord-titlebar-peek] [data-idiscord-titlebar]{transform:none;box-shadow:0 1px 0 rgba(255,255,255,.08),0 8px 24px rgba(0,0,0,.25)}',
+        'html[data-idiscord-full="on"][data-idiscord-theme="daylight-glass"] [data-idiscord-titlebar]{--idiscord-fsbar-bg:rgba(250,250,252,.78)}'
+    ].join("\n");
+    // The title bar is the full-width strip that holds the window's Minimise button.
+    function findTitleBar() {
+        var btn = document.querySelector('[aria-label="Minimize"],[aria-label="Minimise"]');
+        if (!btn) return null;
+        var el = btn.parentElement, w = window.innerWidth;
+        while (el && el !== document.body) {
+            var r = el.getBoundingClientRect();
+            if (r.width >= w * 0.9 && r.height > 0 && r.height <= 80) return el;
+            if (r.height > 80) return null;
+            el = el.parentElement;
+        }
+        return null;
+    }
+    function isFullScreen() {
+        if (typeof screen === "undefined" || !screen) return false;
+        return Math.abs(window.innerWidth - screen.width) <= 2 && Math.abs(window.innerHeight - screen.height) <= 2;
+    }
+    function fsUpdate() {
+        var root = document.documentElement;
+        var want = !!store.all().fullScreen && isFullScreen();
+        if (want) {
+            if (!fsBar.style) { fsBar.style = document.createElement("style"); fsBar.style.id = "idiscord-fullscreen-style"; fsBar.style.textContent = FS_CSS; }
+            if (!fsBar.style.isConnected) document.head.appendChild(fsBar.style);
+            if (!fsBar.bar || !fsBar.bar.isConnected) {
+                // Measure with the bar back in the page, then mark it.
+                root.removeAttribute("data-idiscord-full");
+                if (fsBar.bar) fsBar.bar.removeAttribute("data-idiscord-titlebar");
+                fsBar.bar = findTitleBar();
+                if (fsBar.bar) fsBar.bar.setAttribute("data-idiscord-titlebar", "");
+            }
+            if (fsBar.bar) root.setAttribute("data-idiscord-full", "on");
+        } else {
+            root.removeAttribute("data-idiscord-full");
+            root.removeAttribute("data-idiscord-titlebar-peek");
+        }
+        fsBar.on = want && !!fsBar.bar;
+    }
+    function fsPeek(show) {
+        var root = document.documentElement;
+        clearTimeout(fsBar.hideT);
+        if (show) root.setAttribute("data-idiscord-titlebar-peek", "");
+        else fsBar.hideT = setTimeout(function () { root.removeAttribute("data-idiscord-titlebar-peek"); }, 350);
+    }
+    function startFullScreenBar() {
+        if (fsBar.started || typeof window === "undefined" || !window.addEventListener) return;
+        fsBar.started = true;
+        window.addEventListener("resize", function () { setTimeout(fsUpdate, 60); });
+        document.addEventListener("mousemove", function (e) {
+            if (!fsBar.on) return;
+            var inBar = fsBar.bar && fsBar.bar.contains(e.target);
+            if (e.clientY <= 3 || inBar) fsPeek(true);
+            else if (document.documentElement.hasAttribute("data-idiscord-titlebar-peek")) fsPeek(false);
+        }, true);
+        fsBar.timer = setInterval(function () { try { fsUpdate(); } catch (_) {} }, 2000);
+        if (fsBar.timer && fsBar.timer.unref) fsBar.timer.unref();
+        fsUpdate();
+    }
+
+    // ---------------------------------------------------------------------------------------
     // Performance
     // ---------------------------------------------------------------------------------------
     // Levels: quality (all glass effects), balanced (blur only on small floating surfaces),
@@ -1073,6 +1143,7 @@
             var s = store.all();
             applyPerformance(s);
             applyDock(s);
+            try { startFullScreenBar(); fsUpdate(); } catch (e) { fail("fullScreenBar", e); }
             var level = perfLevel();
             var theme = null;
             if (s.enabled && s.theme && s.theme !== "none") {
@@ -2679,7 +2750,7 @@
                 h(Heading, null, "Window"),
                 h(Group, null, h(Row, {
                     title: "Open in full screen",
-                    description: "Discord fills the whole screen when it starts. Press F11 to switch at any time.",
+                    description: "Discord fills the whole screen when it starts, and its title bar slides down when you move the pointer to the top. Press F11 to switch at any time.",
                     control: h(Toggle, { checked: settings.fullScreen, onChange: function (v) {
                         update("fullScreen", v);
                         try { if (native && native.setFullScreen) native.setFullScreen(v); } catch (_) {}

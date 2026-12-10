@@ -1,3 +1,3 @@
-## Full screen fix
+## True full screen
 
-- Fixed: Discord still opened in a normal window. It now opens in full screen. Press F11 to switch.
+- In full screen, Discord's title bar now hides, like a Mac app in full screen. Move the pointer to the top edge to bring it back.
