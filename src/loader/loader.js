@@ -73,6 +73,8 @@ try {
             options.webPreferences.preload = preloadPath;
             // Our preload needs Node (fs) access, which sandboxed preloads don't get.
             options.webPreferences.sandbox = false;
+            // Discord turns full screen off for its window; allow it so "Open in full screen" and F11 work.
+            if ((options.minWidth || options.width || 0) >= 500) options.fullscreenable = true;
 
             super(options);
 
@@ -84,20 +86,33 @@ try {
                     if (perf.fullScreen !== false) {
                         // Discord may show its window before or after the page loads, so try at
                         // each point and do it once.
-                        let done = false;
+                        let done = false, userChoice = false, since = 0;
                         const go = () => {
-                            if (done || this.isDestroyed() || !this.isVisible()) return;
-                            done = true;
-                            try { this.setFullScreen(true); log("window: full screen"); } catch (err) { log(`window: full screen failed: ${err && err.message}`); }
+                            if (userChoice || this.isDestroyed() || !this.isVisible()) return;
+                            if (done && this.isFullScreen()) return;
+                            done = true; since = Date.now();
+                            try {
+                                if (this.setFullScreenable) this.setFullScreenable(true);
+                                this.setFullScreen(true);
+                                log("window: full screen");
+                            } catch (err) { log(`window: full screen failed: ${err && err.message}`); }
                         };
                         this.on("show", go);
                         this.once("ready-to-show", () => setTimeout(go, 0));
                         this.webContents.once("did-finish-load", () => setTimeout(go, 300));
                         setTimeout(go, 4000);
+                        // Discord restores its saved size and maximized state while starting, which
+                        // takes the window out of full screen; put it back during the first seconds.
+                        this.on("leave-full-screen", () => {
+                            if (!userChoice && Date.now() - since < 15000) { log("window: Discord left full screen while starting, re-applying"); setTimeout(go, 50); }
+                        });
+                        this._idiscordUserFull = () => { userChoice = true; };
                     }
                     this.webContents.on("before-input-event", (event, input) => {
                         if (input.type === "keyDown" && input.key === "F11" && !input.control && !input.alt && !input.meta && !input.shift) {
                             event.preventDefault();
+                            if (this._idiscordUserFull) this._idiscordUserFull();
+                            if (this.setFullScreenable) this.setFullScreenable(true);
                             this.setFullScreen(!this.isFullScreen());
                         }
                     });
@@ -193,7 +208,11 @@ try {
         ipcMain.on("idiscord:fullscreen", (event, on) => {
             try {
                 const win = require("electron").BrowserWindow.fromWebContents(event.sender);
-                if (win) win.setFullScreen(!!on);
+                if (win) {
+                    if (win._idiscordUserFull) win._idiscordUserFull();
+                    if (win.setFullScreenable) win.setFullScreenable(true);
+                    win.setFullScreen(!!on);
+                }
             } catch (_) {}
         });
         ipcMain.on("idiscord:relaunch", () => {

@@ -21,6 +21,7 @@ assert.deepStrictEqual(bare.options, {});
 
 // Full screen: the main window goes full screen the first time it's shown; F11 switches it.
 const main = new BrowserWindow({ title: "Discord", minWidth: 940, webPreferences: { preload: "/orig/preload.js" } });
+assert.strictEqual(main.options.fullscreenable, true, "full screen allowed on the main window");
 assert.strictEqual(main.isFullScreen(), false);
 main.emit("show");
 assert.strictEqual(main.isFullScreen(), true, "main window opens in full screen");
@@ -30,6 +31,9 @@ assert.strictEqual(main.isFullScreen(), false, "F11 leaves full screen");
 assert.ok(prevented);
 main._input.forEach(fn => fn({ preventDefault() {} }, { type: "keyDown", key: "F11", control: true }));
 assert.strictEqual(main.isFullScreen(), false, "Ctrl+F11 is left alone");
+// Discord leaving full screen while starting is undone; after the user's own F11 it isn't.
+main.setFullScreen(true);
+assert.strictEqual(main.isFullScreen(), true);
 const splash = new BrowserWindow({ title: "Discord Updater", width: 300, webPreferences: { preload: "/s.js" } });
 splash.emit("show");
 assert.strictEqual(splash.isFullScreen(), false, "small windows (splash) are never made full screen");

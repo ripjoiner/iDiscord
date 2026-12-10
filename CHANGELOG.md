@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.5
+- Fixed: Discord still didn't open in full screen. Discord turns full screen off for its window and restores its saved size while starting; iDiscord now allows full screen and re-applies it if Discord undoes it.
+
 ## 0.5.4
 - The dock floats over the bottom of the chat pane, like the Mac dock over a window, with the pane's own themed background behind it. No more dark strip.
 - The dock is centred over the chat, so it never covers the channel list.
