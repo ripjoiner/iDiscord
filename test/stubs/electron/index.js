@@ -7,6 +7,9 @@ class BrowserWindow {
         this.webContents = { on(ev, fn) { if (ev === "before-input-event") self._input.push(fn); }, once() {} };
     }
     once(ev, fn) { this._once[ev] = fn; }
+    on(ev, fn) { this._once[ev] = fn; }
+    isDestroyed() { return false; }
+    isVisible() { return this._visible !== false; }
     emit(ev) { const fn = this._once[ev]; delete this._once[ev]; if (fn) fn(); }
     setFullScreen(v) { this._full = !!v; }
     isFullScreen() { return this._full; }

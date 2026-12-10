@@ -82,7 +82,18 @@ try {
             if (isMain) {
                 try {
                     if (perf.fullScreen !== false) {
-                        this.once("show", () => { try { this.setFullScreen(true); log("window: full screen"); } catch (_) {} });
+                        // Discord may show its window before or after the page loads, so try at
+                        // each point and do it once.
+                        let done = false;
+                        const go = () => {
+                            if (done || this.isDestroyed() || !this.isVisible()) return;
+                            done = true;
+                            try { this.setFullScreen(true); log("window: full screen"); } catch (err) { log(`window: full screen failed: ${err && err.message}`); }
+                        };
+                        this.on("show", go);
+                        this.once("ready-to-show", () => setTimeout(go, 0));
+                        this.webContents.once("did-finish-load", () => setTimeout(go, 300));
+                        setTimeout(go, 4000);
                     }
                     this.webContents.on("before-input-event", (event, input) => {
                         if (input.type === "keyDown" && input.key === "F11" && !input.control && !input.alt && !input.meta && !input.shift) {

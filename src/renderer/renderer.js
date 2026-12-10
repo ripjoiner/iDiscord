@@ -480,10 +480,11 @@
 
     var DOCK_CSS = [
         'html[data-idiscord-dock="on"] :is([class^="guilds_"],[class*=" guilds_"]){display:none!important}',
-        // The dock's strip shows whatever is behind the app (the theme's wallpaper, a Discord colour
-        // theme, or Discord's own frame colour), the same as the title bar, so it blends with any theme.
-        'html[data-idiscord-dock="on"] [data-idiscord-dock-host]{position:relative;padding-bottom:var(--idiscord-dock-space,76px)!important;box-sizing:border-box;background:transparent!important}',
-        '#idiscord-dock{position:absolute;left:0;right:0;bottom:var(--idiscord-dock-margin,8px);display:flex;justify-content:center;pointer-events:none;z-index:50}',
+        // No strip of its own: like the Mac dock, it floats over the bottom of the chat pane, and the
+        // pane makes room underneath with its own (themed) background, so it blends with any theme.
+        'html[data-idiscord-dock="on"] [data-idiscord-dock-host]{position:relative}',
+        'html[data-idiscord-dock="on"] [data-idiscord-dock-page]{padding-bottom:var(--idiscord-dock-space,76px)!important;box-sizing:border-box}',
+        '#idiscord-dock{position:absolute;left:0;width:100%;bottom:var(--idiscord-dock-margin,8px);display:flex;justify-content:center;pointer-events:none;z-index:50}',
         '#idiscord-dock-bar{pointer-events:auto;display:flex;align-items:flex-end;height:var(--idiscord-dock-h,60px);box-sizing:border-box;padding:0 var(--idiscord-dock-pad,6px) var(--idiscord-dock-floor,10px);gap:var(--idiscord-dock-gap,6px);border-radius:22px;',
         'background:var(--idiscord-dock-tint,rgba(38,38,46,.32));-webkit-backdrop-filter:blur(14px) saturate(1.7);backdrop-filter:blur(14px) saturate(1.7);',
         'box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),inset 0 1px 0 rgba(255,255,255,.1),0 10px 30px rgba(0,0,0,.28)}',
@@ -542,16 +543,22 @@
 
     // The Discord logo from Discord's own Home button, so it matches the client exactly.
     function dockHomeGlyph(rec) {
+        if (rec.realGlyph) return;
+        var src = document.querySelector('[data-list-item-id="guildsnav___home"] svg') ||
+            document.querySelector(':is(nav[class^="guilds_"],nav[class*=" guilds_"]) [aria-label="Direct Messages"] svg') ||
+            document.querySelector(':is(nav[class^="guilds_"],nav[class*=" guilds_"]) [class*="childWrapper_"] svg');
+        if (src) {
+            rec.icon.textContent = "";
+            rec.icon.appendChild(src.cloneNode(true));
+            rec.realGlyph = true;
+            return;
+        }
         if (rec.icon.firstChild) return;
-        var src = document.querySelector('[data-list-item-id="guildsnav___home"] svg');
-        if (src) { rec.icon.appendChild(src.cloneNode(true)); return; }
         var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         svg.setAttribute("viewBox", "0 0 24 24");
         svg.innerHTML = '<path fill="currentColor" d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v9a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.4c-.5.4-1.3 0-1.3-.6V17A2.5 2.5 0 0 1 4 14.5z"/>';
         rec.icon.appendChild(svg);
-        setTimeout(function () { if (dock.on && rec.icon.firstChild === svg && document.querySelector('[data-list-item-id="guildsnav___home"] svg')) { svg.remove(); dockHomeGlyph(rec); } }, 3000);
     }
-
     function dockRender() {
         if (!dock.on || !dock.bar) return;
         var m = dockModel();
@@ -801,6 +808,18 @@
         while (el && el !== document.body && el.clientWidth < min) el = el.parentElement;
         return el && el !== document.body ? el : null;
     }
+    // The chat pane: Discord's page_ element, or failing that the widest pane in the host.
+    function dockPage(host) {
+        var kids = host.children, best = null, bw = 0;
+        for (var i = 0; i < kids.length; i++) {
+            var k = kids[i];
+            if (k === dock.root) continue;
+            var c = typeof k.className === "string" ? k.className : "";
+            if (/(^|\s)page_/.test(c)) return k;
+            if (k.offsetWidth > bw) { bw = k.offsetWidth; best = k; }
+        }
+        return best;
+    }
     function dockMount() {
         if (!dock.root) return;
         var host = dockHost();
@@ -809,12 +828,39 @@
         dock.host = host;
         if (!host.hasAttribute("data-idiscord-dock-host")) host.setAttribute("data-idiscord-dock-host", "");
         if (dock.root.parentNode !== host || host.lastElementChild !== dock.root) host.appendChild(dock.root);
+        var page = dockPage(host);
+        if (page !== dock.page) {
+            if (dock.page) dock.page.removeAttribute("data-idiscord-dock-page");
+            dock.page = page;
+            if (dock.pageRO) dock.pageRO.disconnect();
+            if (page && typeof ResizeObserver !== "undefined") {
+                dock.pageRO = new ResizeObserver(function () { dockPlace(); });
+                dock.pageRO.observe(page);
+            }
+        }
+        if (page && !page.hasAttribute("data-idiscord-dock-page")) page.setAttribute("data-idiscord-dock-page", "");
+        dockPlace();
+    }
+    // Centre the dock over the chat pane, so it never covers the channel list.
+    function dockPlace() {
+        if (!dock.root || !dock.host) return;
+        var hr = dock.host.getBoundingClientRect();
+        var pr = dock.page ? dock.page.getBoundingClientRect() : hr;
+        var left = Math.round(pr.left - hr.left), width = Math.round(pr.width);
+        var bottom = Math.max(0, Math.round(hr.bottom - pr.bottom)) + DOCK.margin;
+        if (dock.placed !== left + "/" + width + "/" + bottom) {
+            dock.placed = left + "/" + width + "/" + bottom;
+            dock.root.style.left = left + "px";
+            dock.root.style.width = width + "px";
+            dock.root.style.bottom = bottom + "px";
+            if (dock.rendered) dockFit(dock.items.size + 1);
+        }
     }
 
     // Like the Mac dock, icons shrink when there are too many to fit the window.
     function dockFit(count) {
-        var host = dock.host;
-        var avail = (host && host.clientWidth ? host.clientWidth : window.innerWidth) - DOCK.margin * 2 - 40;
+        var area = dock.page || dock.host;
+        var avail = (area && area.clientWidth ? area.clientWidth : window.innerWidth) - DOCK.margin * 2 - 24;
         var per = 1 + DOCK.gapFrac;
         dock.avail = avail;
         // Leave room for the bump magnification makes under the pointer.
@@ -903,7 +949,9 @@
         dock.unsub = [];
         if (dock.root) dock.root.remove();
         if (dock.host) dock.host.removeAttribute("data-idiscord-dock-host");
-        dock.host = null;
+        if (dock.page) dock.page.removeAttribute("data-idiscord-dock-page");
+        if (dock.pageRO) dock.pageRO.disconnect();
+        dock.host = dock.page = dock.pageRO = null; dock.placed = null;
         if (dock.style) dock.style.remove();
         dock.root = dock.bar = dock.label = dock.home = dock.sep = dock.style = null;
         dock.items = new Map(); dock.lastMentions = {}; dock.stack = null; dock.mouseX = null; dock.hovered = null;

@@ -1,3 +1,6 @@
-## Dock blends in
+## Dock and full screen fixes
 
-- The area behind the dock now shows your theme instead of black: Liquid Glass wallpapers, Discord's colour themes, and light or dark mode all carry through, the same as the title bar.
+- The dock now floats over the bottom of the chat, with your theme behind it. The dark strip is gone.
+- The dock is centred over the chat, so it never covers your channels or account panel.
+- Fixed: Discord didn't open in full screen. Press F11 to switch.
+- The dock's first icon shows the Discord logo.

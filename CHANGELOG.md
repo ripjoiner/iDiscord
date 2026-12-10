@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.4
+- The dock floats over the bottom of the chat pane, like the Mac dock over a window, with the pane's own themed background behind it. No more dark strip.
+- The dock is centred over the chat, so it never covers the channel list.
+- Full screen now applies however Discord opens its window.
+- The dock shows Discord's own logo as soon as Discord draws it.
+
 ## 0.5.3
 - The dock's strip now shows your theme behind it (Liquid Glass wallpapers, Discord colour themes, light or dark mode) instead of black.
 
