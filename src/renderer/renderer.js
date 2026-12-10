@@ -480,9 +480,9 @@
 
     var DOCK_CSS = [
         'html[data-idiscord-dock="on"] :is([class^="guilds_"],[class*=" guilds_"]){display:none!important}',
-        'html[data-idiscord-dock="on"] [data-idiscord-dock-host]{position:relative;padding-bottom:var(--idiscord-dock-space)!important;box-sizing:border-box}',
-        '#idiscord-dock{position:absolute;left:0;right:0;bottom:var(--idiscord-dock-margin);display:flex;justify-content:center;pointer-events:none;z-index:50}',
-        '#idiscord-dock-bar{pointer-events:auto;display:flex;align-items:flex-end;height:var(--idiscord-dock-h);box-sizing:border-box;padding:0 var(--idiscord-dock-pad) var(--idiscord-dock-floor);gap:var(--idiscord-dock-gap);border-radius:22px;',
+        'html[data-idiscord-dock="on"] [data-idiscord-dock-host]{position:relative;padding-bottom:var(--idiscord-dock-space,76px)!important;box-sizing:border-box}',
+        '#idiscord-dock{position:absolute;left:0;right:0;bottom:var(--idiscord-dock-margin,8px);display:flex;justify-content:center;pointer-events:none;z-index:50}',
+        '#idiscord-dock-bar{pointer-events:auto;display:flex;align-items:flex-end;height:var(--idiscord-dock-h,60px);box-sizing:border-box;padding:0 var(--idiscord-dock-pad,6px) var(--idiscord-dock-floor,10px);gap:var(--idiscord-dock-gap,6px);border-radius:22px;',
         'background:var(--idiscord-dock-tint,rgba(38,38,46,.32));-webkit-backdrop-filter:blur(14px) saturate(1.7);backdrop-filter:blur(14px) saturate(1.7);',
         'box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),inset 0 1px 0 rgba(255,255,255,.1),0 10px 30px rgba(0,0,0,.28)}',
         'html[data-idiscord-theme="daylight-glass"] #idiscord-dock-bar{--idiscord-dock-tint:rgba(255,255,255,.4);box-shadow:inset 0 0 0 1px rgba(255,255,255,.55),0 10px 30px rgba(0,0,0,.14)}',
@@ -492,12 +492,12 @@
         '.idiscord-dock-tile{width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#fff;font:600 32cqh/1 var(--font-primary,system-ui);letter-spacing:.02em;background:linear-gradient(180deg,#5b5d68,#3d3f48)}',
         '.idiscord-dock-home{background:linear-gradient(180deg,#6f7bff,#5865f2);color:#fff;display:flex;align-items:center;justify-content:center}',
         '.idiscord-dock-home svg{width:58%;height:58%}',
-        '.idiscord-dock-dot{position:absolute;left:50%;bottom:calc(var(--idiscord-dock-floor) * -1 + 3px);width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--idiscord-dock-dotc,rgba(255,255,255,.78));opacity:0;transition:opacity .2s}',
+        '.idiscord-dock-dot{position:absolute;left:50%;bottom:calc(var(--idiscord-dock-floor,10px) * -1 + 3px);width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--idiscord-dock-dotc,rgba(255,255,255,.78));opacity:0;transition:opacity .2s}',
         'html[data-idiscord-theme="daylight-glass"] .idiscord-dock-dot{--idiscord-dock-dotc:rgba(0,0,0,.62)}',
         '.idiscord-dock-item[data-open="1"] .idiscord-dock-dot{opacity:1}',
         '.idiscord-dock-badge{position:absolute;top:-4px;right:-5px;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:#ff3b30;color:#fff;font:600 11px/18px var(--font-primary,system-ui);text-align:center;box-shadow:0 1px 2px rgba(0,0,0,.3);display:none}',
         '.idiscord-dock-item[data-mentions] .idiscord-dock-badge{display:block}',
-        '.idiscord-dock-sep{flex:none;align-self:center;width:1px;height:calc(var(--idiscord-dock-base) * .78);margin:0 3px calc(var(--idiscord-dock-floor) * -1 + var(--idiscord-dock-floor) / 2 + 2px);background:rgba(255,255,255,.28)}',
+        '.idiscord-dock-sep{flex:none;align-self:center;width:1px;height:calc(var(--idiscord-dock-base,44px) * .78);margin:0 3px calc(var(--idiscord-dock-floor,10px) * -1 + var(--idiscord-dock-floor,10px) / 2 + 2px);background:rgba(255,255,255,.28)}',
         'html[data-idiscord-theme="daylight-glass"] .idiscord-dock-sep{background:rgba(0,0,0,.18)}',
         '#idiscord-dock-label{position:absolute;bottom:0;left:0;padding:4px 10px;border-radius:7px;white-space:nowrap;pointer-events:none;color:#fff;font:500 13px/16px var(--font-primary,system-ui);',
         'background:rgba(28,28,32,.78);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12),0 4px 14px rgba(0,0,0,.25);opacity:0;transition:opacity .08s;max-width:260px;overflow:hidden;text-overflow:ellipsis}',
@@ -827,16 +827,16 @@
             dockKick();
         }
     }
+    // Sizes go in our own stylesheet, not on <html style>: Discord rewrites that attribute
+    // (font scaling, saturation), which would wipe them and drop the dock to the top.
     function dockSizeVars() {
-        var root = document.documentElement, b = dock.base;
-        var h = b + DOCK.floor + DOCK.pad;
-        root.style.setProperty("--idiscord-dock-base", b + "px");
-        root.style.setProperty("--idiscord-dock-h", h + "px");
-        root.style.setProperty("--idiscord-dock-pad", DOCK.pad + "px");
-        root.style.setProperty("--idiscord-dock-floor", DOCK.floor + "px");
-        root.style.setProperty("--idiscord-dock-gap", Math.round(b * DOCK.gapFrac) + "px");
-        root.style.setProperty("--idiscord-dock-margin", DOCK.margin + "px");
-        root.style.setProperty("--idiscord-dock-space", (h + DOCK.margin * 2) + "px");
+        var b = dock.base, h = b + DOCK.floor + DOCK.pad;
+        var css = "html{--idiscord-dock-base:" + b + "px;--idiscord-dock-h:" + h + "px;--idiscord-dock-pad:" + DOCK.pad +
+            "px;--idiscord-dock-floor:" + DOCK.floor + "px;--idiscord-dock-gap:" + Math.round(b * DOCK.gapFrac) +
+            "px;--idiscord-dock-margin:" + DOCK.margin + "px;--idiscord-dock-space:" + (h + DOCK.margin * 2) + "px}";
+        if (!dock.vars) { dock.vars = document.createElement("style"); dock.vars.id = "idiscord-dock-vars"; }
+        if (dock.vars.textContent !== css) dock.vars.textContent = css;
+        if (!dock.vars.isConnected) document.head.appendChild(dock.vars);
     }
 
     function startDock() {
@@ -873,7 +873,7 @@
         function soon() { if (pending) return; pending = true; setTimeout(function () { pending = false; if (dock.on) { dockMount(); dockRender(); } }, 50); }
         dock.mo = new MutationObserver(function () { if (dock.on && (!dock.host || !dock.host.isConnected || dock.root.parentNode !== dock.host)) soon(); });
         dock.mo.observe(document.body, { childList: true, subtree: true });
-        dock.watch = setInterval(function () { if (!dock.on) return; dockMount(); if (!dock.unsub.length) dockSubscribe(soon); dockRender(); }, 2000);
+        dock.watch = setInterval(function () { if (!dock.on) return; dockSizeVars(); if (!dock.style.isConnected) document.head.appendChild(dock.style); dockMount(); if (!dock.unsub.length) dockSubscribe(soon); dockRender(); }, 2000);
         dock.onResize = function () { if (dock.on) dockFit(dock.items.size + 1); };
         window.addEventListener("resize", dock.onResize);
         dockSubscribe(soon);
@@ -906,7 +906,8 @@
         dock.root = dock.bar = dock.label = dock.home = dock.sep = dock.style = null;
         dock.items = new Map(); dock.lastMentions = {}; dock.stack = null; dock.mouseX = null; dock.hovered = null;
         document.documentElement.removeAttribute("data-idiscord-dock");
-        ["base", "h", "pad", "floor", "gap", "margin", "space"].forEach(function (k) { document.documentElement.style.removeProperty("--idiscord-dock-" + k); });
+        if (dock.vars) dock.vars.remove();
+        dock.vars = null;
     }
     function applyDock(s) {
         try { if (s.enabled && s.dock) startDock(); else stopDock(); } catch (e) { fail("dock", e); }

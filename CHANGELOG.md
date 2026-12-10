@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.2
+- Fixed: the dock still appeared at the top of the window. Discord rewrites the page's root style, which erased the dock's sizes; they now live in iDiscord's own stylesheet.
+
 ## 0.5.1
 - Discord opens in full screen. Press F11 to switch, or turn it off in Appearance > Window.
 - The dock sits at the bottom of the window with its own space, instead of in the title bar.
