@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+- Dock: Discord and your servers sit in a macOS-style dock along the bottom, replacing the server column. Icons magnify under the pointer, names appear above them, a dot marks the server you're in and servers with unread messages, and a red badge counts mentions.
+- Servers bounce when you open them, and bounce once when a server mentions you, using the Mac dock's own bounce curve.
+- Server folders become stacks that open into a grid, like folders in the Mac dock.
+- Icons shrink to fit when you're in a lot of servers. Settings in Appearance > Dock.
+
 ## 0.4.1
 - Liquid glass is much clearer: far less blur and a lighter tint, so you can see what's behind it.
 - Removed the fixed highlight bar along the top edge; light now glints only at the corners.

@@ -6,7 +6,7 @@
 
 ## Why iDiscord
 
-- **Looks native.** Three Liquid Glass themes (dark, OLED and light) with a translucent sidebar, a calm content pane, macOS accent colors and wallpapers, or your own picture.
+- **Looks native.** Three Liquid Glass themes (dark, OLED and light) with real lens refraction, a macOS-style dock for your servers with magnification and stacks for folders, macOS accent colors and wallpapers, or your own picture.
 - **Runs smoothly.** A live performance dashboard, automatic Quality / Balanced / Light levels measured on your PC, animations that pause in the background, and optional GPU drawing and process priority.
 - **Does more.** About 200 plugins: Message Logger, Translate, QuickCSS, View Icons, Custom Rich Presence, Bookmarks, Reminders, embed fixers, privacy tools and dozens of things to hide.
 - **Stays out of your way.** Updates in one click, survives Discord's own updates, and starts without plugins if something ever goes wrong.
