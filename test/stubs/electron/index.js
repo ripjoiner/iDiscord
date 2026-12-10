@@ -1,6 +1,15 @@
 // Minimal stand-in for Electron, just enough for the loader and preload tests.
 class BrowserWindow {
-    constructor(options) { this.options = options; BrowserWindow.created.push(options); }
+    constructor(options) {
+        this.options = options; BrowserWindow.created.push(options);
+        this._once = {}; this._full = false; this._input = [];
+        const self = this;
+        this.webContents = { on(ev, fn) { if (ev === "before-input-event") self._input.push(fn); }, once() {} };
+    }
+    once(ev, fn) { this._once[ev] = fn; }
+    emit(ev) { const fn = this._once[ev]; delete this._once[ev]; if (fn) fn(); }
+    setFullScreen(v) { this._full = !!v; }
+    isFullScreen() { return this._full; }
     static getFocusedWindow() { return null; }
 }
 BrowserWindow.created = [];

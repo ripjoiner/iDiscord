@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1
+- Discord opens in full screen. Press F11 to switch, or turn it off in Appearance > Window.
+- The dock sits at the bottom of the window with its own space, instead of in the title bar.
+- Tooltips are readable again over busy content.
+
 ## 0.5.0
 - Dock: Discord and your servers sit in a macOS-style dock along the bottom, replacing the server column. Icons magnify under the pointer, names appear above them, a dot marks the server you're in and servers with unread messages, and a red badge counts mentions.
 - Servers bounce when you open them, and bounce once when a server mentions you, using the Mac dock's own bounce curve.

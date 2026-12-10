@@ -51,7 +51,7 @@ themes = {
         lagoon="radial-gradient(100% 80% at 8% 0%, #1d4a55 0%, transparent 60%), radial-gradient(80% 70% at 100% 10%, #1f3a66 0%, transparent 55%), radial-gradient(100% 80% at 65% 100%, #1a4a48 0%, transparent 62%), #0f1517",
         graphite="radial-gradient(100% 80% at 10% 0%, #34363d 0%, transparent 62%), radial-gradient(90% 80% at 100% 100%, #26282e 0%, transparent 62%), #141518",
         none="#16171b",
-        liquid={"panel": "rgba(40, 41, 50, 0.2)", "menu": "rgba(34, 35, 42, 0.38)", "tooltip": "rgba(40, 41, 48, 0.5)", "sidebar": "rgba(36, 37, 46, 0.18)"},
+        liquid={"panel": "rgba(40, 41, 50, 0.2)", "menu": "rgba(34, 35, 42, 0.38)", "tooltip": "rgba(30, 31, 37, 0.8)", "sidebar": "rgba(36, 37, 46, 0.18)"},
         solid={"panel": "#2a2b31", "sidebar": "#202127", "content": "#18191d", "window": "#1e1f24", "menu": "#26272d", "tooltip": "#2e2f35"},
     ),
     "midnight-glass": dict(
@@ -90,7 +90,7 @@ themes = {
         lagoon="radial-gradient(90% 70% at 10% 0%, #082a33 0%, transparent 60%), radial-gradient(80% 70% at 100% 100%, #0b1f3d 0%, transparent 60%), #000",
         graphite="radial-gradient(90% 70% at 10% 0%, #1c1d22 0%, transparent 60%), #000",
         none="#000",
-        liquid={"panel": "rgba(14, 14, 18, 0.26)", "menu": "rgba(14, 14, 18, 0.45)", "tooltip": "rgba(18, 18, 22, 0.55)", "sidebar": "rgba(16, 16, 20, 0.24)"},
+        liquid={"panel": "rgba(14, 14, 18, 0.26)", "menu": "rgba(14, 14, 18, 0.45)", "tooltip": "rgba(12, 12, 15, 0.82)", "sidebar": "rgba(16, 16, 20, 0.24)"},
         solid={"panel": "#18181d", "sidebar": "#111114", "content": "#060608", "window": "#0c0c0f", "menu": "#18181d", "tooltip": "#1e1e23"},
     ),
     "daylight-glass": dict(
@@ -129,7 +129,7 @@ themes = {
         lagoon="radial-gradient(100% 80% at 8% 0%, #cfe9ec 0%, transparent 60%), radial-gradient(80% 70% at 100% 10%, #d3e0f6 0%, transparent 55%), radial-gradient(100% 80% at 65% 100%, #d2ece6 0%, transparent 62%), #eef2f3",
         graphite="radial-gradient(100% 80% at 10% 0%, #e2e3e7 0%, transparent 62%), #eceef1",
         none="#eef0f3",
-        liquid={"panel": "rgba(255, 255, 255, 0.26)", "menu": "rgba(250, 250, 252, 0.45)", "tooltip": "rgba(252, 252, 253, 0.6)", "sidebar": "rgba(250, 250, 252, 0.28)"},
+        liquid={"panel": "rgba(255, 255, 255, 0.26)", "menu": "rgba(250, 250, 252, 0.45)", "tooltip": "rgba(252, 252, 253, 0.84)", "sidebar": "rgba(250, 250, 252, 0.28)"},
         solid={"panel": "#fbfbfc", "sidebar": "#f1f1f4", "content": "#ffffff", "window": "#f7f7f9", "menu": "#f6f6f8", "tooltip": "#fafafc"},
     ),
 }

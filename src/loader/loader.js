@@ -76,6 +76,25 @@ try {
 
             super(options);
 
+            // Full screen, like a Mac app in its own space: only Discord's main window (the splash
+            // and pop-out windows are small), the first time it's shown. F11 switches it.
+            const isMain = (options.minWidth || options.width || 0) >= 500;
+            if (isMain) {
+                try {
+                    if (perf.fullScreen !== false) {
+                        this.once("show", () => { try { this.setFullScreen(true); log("window: full screen"); } catch (_) {} });
+                    }
+                    this.webContents.on("before-input-event", (event, input) => {
+                        if (input.type === "keyDown" && input.key === "F11" && !input.control && !input.alt && !input.meta && !input.shift) {
+                            event.preventDefault();
+                            this.setFullScreen(!this.isFullScreen());
+                        }
+                    });
+                } catch (err) {
+                    log(`window: full screen not set up: ${err && err.message}`);
+                }
+            }
+
             if (perf.highPriority) {
                 try {
                     this.webContents.once("did-finish-load", () => {
@@ -159,6 +178,13 @@ try {
 try {
     const { app, ipcMain } = require("electron");
     if (ipcMain && ipcMain.on) {
+        // Settings > Appearance > "Open in full screen": apply to the window right away.
+        ipcMain.on("idiscord:fullscreen", (event, on) => {
+            try {
+                const win = require("electron").BrowserWindow.fromWebContents(event.sender);
+                if (win) win.setFullScreen(!!on);
+            } catch (_) {}
+        });
         ipcMain.on("idiscord:relaunch", () => {
             log("restarting Discord after an update");
             app.relaunch();

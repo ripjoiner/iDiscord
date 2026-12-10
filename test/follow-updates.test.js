@@ -42,7 +42,16 @@ fs.writeFileSync(path.join(r("app-1.0.1397"), "app.asar"), "DISCORD-1397");
 quitHandlers[0]();
 assert.ok(isShimAsar(fs.readFileSync(path.join(r("app-1.0.1397"), "app.asar"))), "picked up at quit");
 // "Restart Discord" after an update: the settings page asks the main process to relaunch.
-assert.deepStrictEqual(Object.keys(ipc), ["idiscord:relaunch"], "only the one message is handled");
+assert.deepStrictEqual(Object.keys(ipc).sort(), ["idiscord:fullscreen", "idiscord:relaunch"], "only these messages are handled");
+{
+    // Full screen toggle from settings reaches the window that sent it.
+    const electron = require("electron"), seen = [];
+    const realFrom = electron.BrowserWindow && electron.BrowserWindow.fromWebContents;
+    if (electron.BrowserWindow) electron.BrowserWindow.fromWebContents = () => ({ setFullScreen: v => seen.push(v) });
+    ipc["idiscord:fullscreen"]({ sender: {} }, true);
+    ipc["idiscord:fullscreen"]({ sender: {} }, 0);
+    if (electron.BrowserWindow) { electron.BrowserWindow.fromWebContents = realFrom; assert.deepStrictEqual(seen, [true, false]); }
+}
 ipc["idiscord:relaunch"]();
 assert.deepStrictEqual(calls, ["relaunch", "exit 0"]);
 console.log("follow updates (app.asar shim, other mods, half-installed, at quit, idempotent, restart): OK");

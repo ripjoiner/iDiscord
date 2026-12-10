@@ -92,6 +92,7 @@
         reduceTransparency: false,
         dock: true,                  // macOS-style dock at the bottom instead of the server column
         dockMagnify: true,           // icons grow under the pointer
+        fullScreen: true,            // open Discord in full screen (F11 switches)
         // Performance (see "Performance" below)
         perfMode: "auto",            // auto | quality | balanced | light
         pauseInBackground: true,     // stop animations while Discord isn't the active window
@@ -196,7 +197,7 @@
         { sel: '[class^="panels_"],[class*=" panels_"]', blur: 1.5, bevel: 20 },
         { sel: '[class^="menu_"],[class*=" menu_"]', blur: 2, bevel: 16 },
         { sel: '[class^="popout_"],[class*=" popout_"]', blur: 2, bevel: 20 },
-        { sel: '[class^="tooltip_"],[class*=" tooltip_"]', blur: 1, bevel: 10 },
+        { sel: '[class^="tooltip_"],[class*=" tooltip_"]', blur: 5, bevel: 10 },
         { sel: ':is([class^="base_"],[class*=" base_"])>:is([class^="content_"],[class*=" content_"])>:is([class^="sidebar_"],[class*=" sidebar_"])', blur: 2.5, bevel: 24 }
     ];
     var LIQUID_MAX_AREA = 1400 * 1000; // bigger surfaces keep the plain blur
@@ -479,8 +480,7 @@
 
     var DOCK_CSS = [
         'html[data-idiscord-dock="on"] :is([class^="guilds_"],[class*=" guilds_"]){display:none!important}',
-        'html[data-idiscord-dock="on"] :is([class^="base_"],[class*=" base_"]){position:relative}',
-        'html[data-idiscord-dock="on"] :is([class^="base_"],[class*=" base_"])>:is([class^="content_"],[class*=" content_"]){padding-bottom:var(--idiscord-dock-space)!important;box-sizing:border-box}',
+        'html[data-idiscord-dock="on"] [data-idiscord-dock-host]{position:relative;padding-bottom:var(--idiscord-dock-space)!important;box-sizing:border-box}',
         '#idiscord-dock{position:absolute;left:0;right:0;bottom:var(--idiscord-dock-margin);display:flex;justify-content:center;pointer-events:none;z-index:50}',
         '#idiscord-dock-bar{pointer-events:auto;display:flex;align-items:flex-end;height:var(--idiscord-dock-h);box-sizing:border-box;padding:0 var(--idiscord-dock-pad) var(--idiscord-dock-floor);gap:var(--idiscord-dock-gap);border-radius:22px;',
         'background:var(--idiscord-dock-tint,rgba(38,38,46,.32));-webkit-backdrop-filter:blur(14px) saturate(1.7);backdrop-filter:blur(14px) saturate(1.7);',
@@ -788,15 +788,30 @@
         label.style.opacity = "1";
     }
 
+    // The dock lives in the area that holds the (hidden) server column, the channel list and the
+    // chat, so it sits under them, takes its own space at the bottom, and is covered by Settings
+    // and other full-window layers like the rest of the app.
+    function dockHost() {
+        var nav = document.querySelector('nav:is([class^="guilds_"],[class*=" guilds_"])') ||
+            document.querySelector(':is([class^="guilds_"],[class*=" guilds_"])');
+        if (!nav) return null;
+        var el = nav.parentElement, min = window.innerWidth * 0.8;
+        while (el && el !== document.body && el.clientWidth < min) el = el.parentElement;
+        return el && el !== document.body ? el : null;
+    }
     function dockMount() {
-        var host = document.querySelector(':is([class^="base_"],[class*=" base_"])');
-        if (!host || !dock.root) return;
-        if (dock.root.parentNode !== host) host.appendChild(dock.root);
+        if (!dock.root) return;
+        var host = dockHost();
+        if (!host) return;
+        if (dock.host && dock.host !== host) dock.host.removeAttribute("data-idiscord-dock-host");
+        dock.host = host;
+        if (!host.hasAttribute("data-idiscord-dock-host")) host.setAttribute("data-idiscord-dock-host", "");
+        if (dock.root.parentNode !== host || host.lastElementChild !== dock.root) host.appendChild(dock.root);
     }
 
     // Like the Mac dock, icons shrink when there are too many to fit the window.
     function dockFit(count) {
-        var host = dock.root && dock.root.parentNode;
+        var host = dock.host;
         var avail = (host && host.clientWidth ? host.clientWidth : window.innerWidth) - DOCK.margin * 2 - 40;
         var per = 1 + DOCK.gapFrac;
         dock.avail = avail;
@@ -856,6 +871,8 @@
         // Keep it in place (Discord sometimes rebuilds its layout) and up to date.
         var pending = false;
         function soon() { if (pending) return; pending = true; setTimeout(function () { pending = false; if (dock.on) { dockMount(); dockRender(); } }, 50); }
+        dock.mo = new MutationObserver(function () { if (dock.on && (!dock.host || !dock.host.isConnected || dock.root.parentNode !== dock.host)) soon(); });
+        dock.mo.observe(document.body, { childList: true, subtree: true });
         dock.watch = setInterval(function () { if (!dock.on) return; dockMount(); if (!dock.unsub.length) dockSubscribe(soon); dockRender(); }, 2000);
         dock.onResize = function () { if (dock.on) dockFit(dock.items.size + 1); };
         window.addEventListener("resize", dock.onResize);
@@ -875,6 +892,7 @@
         if (!dock.on) return;
         dock.on = false;
         clearInterval(dock.watch);
+        if (dock.mo) dock.mo.disconnect();
         if (dock.onResize) window.removeEventListener("resize", dock.onResize);
         if (dock.raf) cancelAnimationFrame(dock.raf);
         dock.raf = 0;
@@ -882,6 +900,8 @@
         dock.unsub.forEach(function (u) { try { u.store.removeChangeListener(u.cb); } catch (_) {} });
         dock.unsub = [];
         if (dock.root) dock.root.remove();
+        if (dock.host) dock.host.removeAttribute("data-idiscord-dock-host");
+        dock.host = null;
         if (dock.style) dock.style.remove();
         dock.root = dock.bar = dock.label = dock.home = dock.sep = dock.style = null;
         dock.items = new Map(); dock.lastMentions = {}; dock.stack = null; dock.mouseX = null; dock.hovered = null;
@@ -2603,6 +2623,16 @@
                     title: "Reduce transparency",
                     description: "Solid panels and no blur. Easier to read and lighter on older hardware.",
                     control: h(Toggle, { checked: settings.reduceTransparency, onChange: function (v) { update("reduceTransparency", v); } })
+                })),
+
+                h(Heading, null, "Window"),
+                h(Group, null, h(Row, {
+                    title: "Open in full screen",
+                    description: "Discord fills the whole screen when it starts. Press F11 to switch at any time.",
+                    control: h(Toggle, { checked: settings.fullScreen, onChange: function (v) {
+                        update("fullScreen", v);
+                        try { if (native && native.setFullScreen) native.setFullScreen(v); } catch (_) {}
+                    } })
                 })),
 
                 h(Heading, null, "Dock"),

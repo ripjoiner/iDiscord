@@ -360,7 +360,7 @@ html[data-idiscord-liquid="on"]:is(.theme-dark, .theme-darker, .theme-midnight),
 html[data-idiscord-liquid="on"]:is(.theme-dark, .theme-darker, .theme-midnight) :is(.theme-dark, .theme-darker, .theme-midnight) {
     --ig-panel: rgba(40, 41, 50, 0.2) !important;
     --ig-menu: rgba(34, 35, 42, 0.38) !important;
-    --ig-tooltip: rgba(40, 41, 48, 0.5) !important;
+    --ig-tooltip: rgba(30, 31, 37, 0.8) !important;
     --ig-sidebar: rgba(36, 37, 46, 0.18) !important;
 }
 
