@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+- Liquid glass is much clearer: far less blur and a lighter tint, so you can see what's behind it.
+- Removed the fixed highlight bar along the top edge; light now glints only at the corners.
+
 ## 0.4.0
 - Real liquid glass. Menus, popouts, tooltips, the account panel and the sidebar are now lenses with a curved edge: what's behind them bends inward at the rim, splits slightly into colour, and the edge catches light from above. The centre stays clear, with only a light blur.
 - Each lens is built to the exact size and corner radius of its surface and runs on the GPU. Quality level only; Balanced and Light are unchanged.

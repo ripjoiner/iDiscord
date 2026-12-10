@@ -184,18 +184,18 @@
     var LIQUID = {
         refraction: 1.0,   // how strongly the bevel bends what's behind it
         chroma: 0.16,      // colour split at the rim (fraction of the bend)
-        specular: 0.55,    // highlights where light catches the curve
-        edge: 0.7,         // rim light and inner stroke
+        specular: 0.45,    // highlights where light catches the curve
+        edge: 0.45,        // rim light and inner stroke
         fresnel: 0.5,      // brightening at grazing angles
-        saturation: 1.6
+        saturation: 1.35
     };
     // What becomes glass, with its blur (px) and how deep its bevel is (px, capped by size).
     var LIQUID_TARGETS = [
-        { sel: '[class^="panels_"],[class*=" panels_"]', blur: 3, bevel: 24 },
-        { sel: '[class^="menu_"],[class*=" menu_"]', blur: 2.5, bevel: 18 },
-        { sel: '[class^="popout_"],[class*=" popout_"]', blur: 3, bevel: 22 },
-        { sel: '[class^="tooltip_"],[class*=" tooltip_"]', blur: 1.5, bevel: 12 },
-        { sel: ':is([class^="base_"],[class*=" base_"])>:is([class^="content_"],[class*=" content_"])>:is([class^="sidebar_"],[class*=" sidebar_"])', blur: 6, bevel: 28 }
+        { sel: '[class^="panels_"],[class*=" panels_"]', blur: 1.5, bevel: 20 },
+        { sel: '[class^="menu_"],[class*=" menu_"]', blur: 2, bevel: 16 },
+        { sel: '[class^="popout_"],[class*=" popout_"]', blur: 2, bevel: 20 },
+        { sel: '[class^="tooltip_"],[class*=" tooltip_"]', blur: 1, bevel: 10 },
+        { sel: ':is([class^="base_"],[class*=" base_"])>:is([class^="content_"],[class*=" content_"])>:is([class^="sidebar_"],[class*=" sidebar_"])', blur: 2.5, bevel: 24 }
     ];
     var LIQUID_MAX_AREA = 1400 * 1000; // bigger surfaces keep the plain blur
 
@@ -214,8 +214,8 @@
         var maxD = Math.min(hw, hh);
         // Light directions in screen space (y down), from the library's four-light setup.
         function nrm(x, y, z) { var l = Math.hypot(x, y, z); return [x / l, y / l, z / l]; }
-        var L1 = nrm(0.4, -0.7, 1), H1 = nrm(L1[0], L1[1], L1[2] + 1);
-        var L2 = nrm(-0.3, 0.5, 1), H2 = nrm(L2[0], L2[1], L2[2] + 1);
+        var L1 = nrm(-0.6, -0.6, 1), H1 = nrm(L1[0], L1[1], L1[2] + 1);
+        var L2 = nrm(0.6, 0.6, 1), H2 = nrm(L2[0], L2[1], L2[2] + 1);
         var L3 = nrm(0.1, -0.3, 1);
         var L4 = nrm(0, -0.9, 0.4), H4 = nrm(L4[0], L4[1], L4[2] + 1);
         for (var y = 0; y < h; y++) {
@@ -241,12 +241,15 @@
                     // Lighting on the bevel's surface normal.
                     var N = nrm(-hx, -hy, 1);
                     function dot(v) { return Math.max(0, N[0] * v[0] + N[1] * v[1] + N[2] * v[2]); }
-                    var specT = (Math.pow(dot(H1), 90) + Math.pow(dot(H2), 50) * 0.3 + Math.pow(dot(L3), 6) * 0.1 + Math.pow(dot(H4), 120) * 0.6) * LIQUID.specular;
+                    // Highlights only where the edge turns a corner: a straight edge facing the light
+                    // would otherwise light up as a fixed bar along the whole side.
+                    var corner = Math.min(1, Math.abs(gx * gy) * 3.2);
+                    var specT = (Math.pow(dot(H1), 40) + Math.pow(dot(H2), 40) * 0.6) * corner * LIQUID.specular;
                     var edge = Math.max(0, Math.min(1, 1 - d / (maxD * 0.35)));
-                    var stroke = (d <= 2.5 ? 1 : 0) * Math.min(1, d / 1) * (0.4 + 0.6 * (0.5 + 0.5 * (-py / hh)));
-                    var glow = Math.max(0, 1 - d / 5) * 0.15 * LIQUID.edge;
-                    var fres = Math.pow(1 - Math.abs(N[2]), 4) * LIQUID.fresnel;
-                    a = specT * 0.9 + edge * LIQUID.edge * 0.08 + glow + stroke * LIQUID.edge * 0.5 + fres * 0.35;
+                    var stroke = d <= 1.5 ? Math.min(1, d) : 0;
+                    var glow = Math.max(0, 1 - d / 4) * 0.12 * LIQUID.edge;
+                    var fres = Math.pow(1 - Math.abs(N[2]), 4) * LIQUID.fresnel * 0.5;
+                    a = specT * 0.9 + edge * LIQUID.edge * 0.04 + glow + stroke * LIQUID.edge * 0.35 + fres * 0.25;
                 }
                 disp[i] = 128 + Math.round(ox / scale * 255);
                 disp[i + 1] = 128 + Math.round(oy / scale * 255);

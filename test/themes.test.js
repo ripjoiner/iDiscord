@@ -113,11 +113,11 @@ assert.strictEqual(html.attrs["data-idiscord-liquid"], "on");
     assert.ok(at(m.disp, W - 4, 60, 0) < 106, "right bevel bends inward");
     assert.ok(at(m.disp, 100, 3, 1) > 150, "top bevel bends inward");
     // rim is lit, outside the rounded corner is untouched
-    assert.ok(at(m.spec, 100, 1, 3) > 60, "top rim is lit");
+    assert.ok(at(m.spec, 100, 1, 3) > 20, "rim has a thin stroke");
+    assert.ok(at(m.spec, 100, 6, 3) < 40, "no highlight bar along the top edge");
+    assert.ok(at(m.spec, 9, 9, 3) > at(m.spec, 100, 6, 3), "corners glint more than straight edges");
     assert.strictEqual(at(m.spec, 0, 0, 3), 0, "outside the corner: nothing");
     assert.strictEqual(at(m.disp, 0, 0, 0), 128, "outside the corner: no bend");
-    // the light comes from the top: the top rim is brighter than the bottom rim
-    assert.ok(at(m.spec, 100, 1, 3) > at(m.spec, 100, H - 2, 3), "top-lit");
 }
 
 mod.store.set("wallpaper", "lagoon");

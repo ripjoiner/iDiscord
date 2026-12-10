@@ -358,10 +358,10 @@ html:is(.theme-light) :is([class^="tooltipPointer_"], [class*=" tooltipPointer_"
    when you can see through it, so these surfaces get a clearer tint than frosted glass. */
 html[data-idiscord-liquid="on"]:is(.theme-light),
 html[data-idiscord-liquid="on"]:is(.theme-light) :is(.theme-light) {
-    --ig-panel: rgba(255, 255, 255, 0.42) !important;
-    --ig-menu: rgba(250, 250, 252, 0.55) !important;
-    --ig-tooltip: rgba(252, 252, 253, 0.65) !important;
-    --ig-sidebar: rgba(250, 250, 252, 0.45) !important;
+    --ig-panel: rgba(255, 255, 255, 0.26) !important;
+    --ig-menu: rgba(250, 250, 252, 0.45) !important;
+    --ig-tooltip: rgba(252, 252, 253, 0.6) !important;
+    --ig-sidebar: rgba(250, 250, 252, 0.28) !important;
 }
 
 /* ============================================================ performance */
