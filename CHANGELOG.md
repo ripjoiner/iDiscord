@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.3
+- iCord Profiles (Plugins > Profile): show your Custom Profile to other iDiscord users. It's mutual: you see someone's profile only while you both have it on. Sign in with Discord once (account id only). Email and phone are never shared, and turning it off deletes your profile from the server.
+
 ## 0.9.2
 - The Mac launcher's build is fixed, so iDiscord-Launcher-mac.dmg is attached to the release.
 
