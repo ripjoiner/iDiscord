@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.0
+- Startup screen: each time Discord opens, a Mac-style lock screen with a large clock over your wallpaper, a hello written out in twenty languages, and your account. Press Space, Enter or click to unlock into Discord. Turn it off or preview it in Appearance > Startup.
+
 ## 0.7.1
 - The account panel lines up with the bottom of the message box again, like in Discord.
 

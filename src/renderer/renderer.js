@@ -91,6 +91,7 @@
         refraction: true,
         reduceTransparency: false,
         notch: true,                 // MacBook-style notch with quick DMs, in full screen
+        startupScreen: true,         // a Mac-style lock screen each time Discord starts
         fullScreen: true,            // open Discord in full screen (F11 switches)
         // Performance (see "Performance" below)
         perfMode: "auto",            // auto | quality | balanced | light
@@ -838,6 +839,133 @@
     // Discord's title bar.
     function applyNotch(s) {
         try { if (s.enabled && s.notch && isFullScreen()) startNotch(); else stopNotch(); } catch (e) { fail("notch", e); }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Startup screen
+    // ---------------------------------------------------------------------------------------
+    // Each time Discord starts: a lock screen with a large clock over your wallpaper, a greeting
+    // written out in one language after another, and your account at the bottom. Space, Enter or a
+    // click unlocks it: the clock and greeting lift away, the blur clears and Discord settles in.
+    var HELLOS = ["hello", "hola", "bonjour", "hallo", "ciao", "olá", "こんにちは", "你好", "안녕하세요", "привет",
+        "مرحبا", "नमस्ते", "merhaba", "hej", "γειά σου", "שלום", "xin chào", "sawubona", "habari", "aloha"];
+    var STARTUP_CSS = [
+        '#idiscord-startup{position:fixed;inset:0;z-index:2147483000;display:flex;flex-direction:column;align-items:center;color:#fff;font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;user-select:none;cursor:default;overflow:hidden}',
+        '#idiscord-startup .ids-bg{position:absolute;inset:-40px;background:var(--ids-wall);transition:filter .7s cubic-bezier(.32,.72,0,1),opacity .6s ease}',
+        '#idiscord-startup .ids-veil{position:absolute;inset:0;background:rgba(8,8,14,.28);-webkit-backdrop-filter:blur(28px) saturate(1.4);backdrop-filter:blur(28px) saturate(1.4);transition:opacity .6s ease}',
+        '#idiscord-startup .ids-top{position:relative;margin-top:9vh;text-align:center;transition:transform .55s cubic-bezier(.32,.72,0,1),opacity .4s ease}',
+        '#idiscord-startup .ids-date{font-size:22px;font-weight:600;opacity:.88;letter-spacing:.01em}',
+        '#idiscord-startup .ids-time{font-size:clamp(96px,12vw,150px);font-weight:600;line-height:1;margin-top:4px;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:rgba(255,255,255,.92);text-shadow:0 2px 30px rgba(0,0,0,.15)}',
+        '#idiscord-startup .ids-hello{position:relative;flex:1;width:100%;display:flex;align-items:center;justify-content:center;transition:transform .55s cubic-bezier(.32,.72,0,1),opacity .4s ease}',
+        '#idiscord-startup svg{width:min(900px,90vw);height:220px;overflow:visible}',
+        '#idiscord-startup .ids-word{font-size:120px;font-weight:300;fill:transparent;stroke:#fff;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:900;stroke-dashoffset:900}',
+        '#idiscord-startup .ids-word.ids-draw{animation:idsDraw 1.6s cubic-bezier(.45,.05,.25,1) forwards,idsFill .7s ease 1.05s forwards}',
+        '#idiscord-startup .ids-word.ids-out{animation:idsOut .5s ease forwards}',
+        '@keyframes idsDraw{to{stroke-dashoffset:0}}',
+        '@keyframes idsFill{to{fill:#fff;stroke-width:0}}',
+        '@keyframes idsOut{from{opacity:1;filter:blur(0)}to{opacity:0;filter:blur(8px)}}',
+        '#idiscord-startup .ids-foot{position:relative;margin-bottom:7vh;display:flex;flex-direction:column;align-items:center;gap:10px;transition:transform .55s cubic-bezier(.32,.72,0,1),opacity .4s ease}',
+        '#idiscord-startup .ids-av{width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,.18);overflow:hidden;box-shadow:0 0 0 1px rgba(255,255,255,.25),0 8px 24px rgba(0,0,0,.25)}',
+        '#idiscord-startup .ids-av img{width:100%;height:100%;object-fit:cover;display:block}',
+        '#idiscord-startup .ids-name{font-size:16px;font-weight:600}',
+        '#idiscord-startup .ids-hint{font-size:13px;opacity:.7;animation:idsPulse 2.6s ease-in-out infinite}',
+        '@keyframes idsPulse{0%,100%{opacity:.45}50%{opacity:.85}}',
+        '#idiscord-startup.ids-leaving .ids-top,#idiscord-startup.ids-leaving .ids-hello{transform:translateY(-60px);opacity:0}',
+        '#idiscord-startup.ids-leaving .ids-foot{transform:translateY(30px);opacity:0}',
+        '#idiscord-startup.ids-leaving .ids-veil{opacity:0;transition-delay:.2s}',
+        '#idiscord-startup.ids-leaving .ids-bg{opacity:0;filter:blur(0);transition-delay:.2s}',
+        'html[data-idiscord-startup] #app-mount{transform:scale(1.035);filter:blur(2px)}',
+        'html[data-idiscord-startup-out] #app-mount{transition:transform .8s cubic-bezier(.32,.72,0,1) .15s,filter .6s ease .15s;transform:none;filter:none}',
+        '@media (prefers-reduced-motion:reduce){#idiscord-startup .ids-word.ids-draw{animation:idsFill .4s ease forwards}}'
+    ].join("\n");
+
+    var startup = { el: null };
+    function startupClock() {
+        if (!startup.el) return;
+        var d = new Date();
+        var t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]\.?M\.?$/i, "");
+        var day = d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+        if (startup.time.textContent !== t) startup.time.textContent = t;
+        if (startup.date.textContent !== day) startup.date.textContent = day;
+    }
+    function startupAccount() {
+        if (!startup.el || startup.haveUser) return;
+        try {
+            var us = findStore("UserStore");
+            var me = us && us.getCurrentUser && us.getCurrentUser();
+            if (!me) return;
+            startup.haveUser = true;
+            startup.name.textContent = me.globalName || me.global_name || me.username || "";
+            var url = notchAvatar(me, 128);
+            if (url) { var img = document.createElement("img"); img.alt = ""; img.src = url; startup.av.textContent = ""; startup.av.appendChild(img); }
+        } catch (_) {}
+    }
+    function startupWord() {
+        if (!startup.el || startup.leaving) return;
+        var reduce = store.all().reduceMotion;
+        var word = HELLOS[startup.i % HELLOS.length];
+        startup.i++;
+        var t = startup.text;
+        t.classList.remove("ids-draw", "ids-out");
+        t.textContent = word;
+        void t.getBBox; // restart the animation
+        t.getBoundingClientRect();
+        t.classList.add("ids-draw");
+        startup.wordT = setTimeout(function () {
+            if (!startup.el || startup.leaving) return;
+            t.classList.add("ids-out");
+            startup.wordT = setTimeout(startupWord, 520);
+        }, reduce ? 2200 : 2900);
+    }
+    function showStartup() {
+        if (startup.el || typeof document === "undefined" || !document.body) return;
+        var s = store.all();
+        if (!s.enabled || !s.startupScreen) return;
+        var style = document.createElement("style");
+        style.id = "idiscord-startup-style";
+        style.textContent = STARTUP_CSS;
+        document.head.appendChild(style);
+        var wall = (WALLPAPERS.filter(function (w) { return w.id === s.wallpaper; })[0] || WALLPAPERS[0]).preview;
+        var el = document.createElement("div");
+        el.id = "idiscord-startup";
+        el.setAttribute("role", "dialog");
+        el.setAttribute("aria-label", "Welcome. Press Space to continue.");
+        el.style.setProperty("--ids-wall", "var(--ig-wallpaper, " + wall + ")");
+        el.innerHTML = '<div class="ids-bg"></div><div class="ids-veil"></div>' +
+            '<div class="ids-top"><div class="ids-date"></div><div class="ids-time"></div></div>' +
+            '<div class="ids-hello"><svg viewBox="0 0 900 220" aria-hidden="true"><text class="ids-word" x="450" y="150" text-anchor="middle"></text></svg></div>' +
+            '<div class="ids-foot"><div class="ids-av"></div><div class="ids-name"></div><div class="ids-hint">Press Space to continue</div></div>';
+        document.body.appendChild(el);
+        document.documentElement.setAttribute("data-idiscord-startup", "");
+        startup = { el: el, style: style, i: 0, time: el.querySelector(".ids-time"), date: el.querySelector(".ids-date"),
+            text: el.querySelector(".ids-word"), av: el.querySelector(".ids-av"), name: el.querySelector(".ids-name") };
+        startupClock();
+        startup.clockT = setInterval(function () { startupClock(); startupAccount(); }, 1000);
+        startupAccount();
+        startupWord();
+        startup.key = function (e) {
+            if (e.key === " " || e.key === "Enter" || e.code === "Space") { e.preventDefault(); e.stopPropagation(); hideStartup(); }
+            else if (e.key !== "Tab") { e.stopPropagation(); }
+        };
+        document.addEventListener("keydown", startup.key, true);
+        el.addEventListener("click", hideStartup);
+        log("startup screen shown");
+    }
+    function hideStartup() {
+        if (!startup.el || startup.leaving) return;
+        startup.leaving = true;
+        var el = startup.el, root = document.documentElement;
+        clearInterval(startup.clockT); clearTimeout(startup.wordT);
+        document.removeEventListener("keydown", startup.key, true);
+        el.classList.add("ids-leaving");
+        root.setAttribute("data-idiscord-startup-out", "");
+        root.removeAttribute("data-idiscord-startup");
+        setTimeout(function () {
+            el.remove();
+            if (startup.style) startup.style.remove();
+            root.removeAttribute("data-idiscord-startup-out");
+            startup = { el: null };
+        }, 1100);
     }
 
     // ---------------------------------------------------------------------------------------
@@ -2723,6 +2851,18 @@
                     } })
                 })),
 
+                h(Heading, null, "Startup"),
+                h(Group, null, h(Row, {
+                    title: "Startup screen",
+                    description: "Each time Discord opens: a clock over your wallpaper and a hello in many languages. Press Space to continue.",
+                    control: h(Toggle, { checked: settings.startupScreen, onChange: function (v) { update("startupScreen", v); } })
+                }),
+                h(Row, {
+                    title: "Preview",
+                    description: "Show the startup screen now.",
+                    control: h(Button, { onClick: function () { showStartup(); } }, "Show")
+                })),
+
                 h(Heading, null, "Notch"),
                 h(Group, null, h(Row, {
                     title: "Notch",
@@ -3650,6 +3790,7 @@
         _notchPreview: notchPreview,
         _guildModel: function () { return guildModel(); },
         _notch: function () { return notch; },
+        _startup: { show: function () { showStartup(); }, hide: function () { hideStartup(); } },
         _liquid: function () { return liquid; },
         definePlugin: definePlugin,
         _beginCommunity: beginCommunity,
@@ -3672,6 +3813,7 @@
     installHook();
     installNetwork();
     onDomReady(function () {
+        try { showStartup(); } catch (e) { fail("startup", e); }
         setStyle("core", coreCss);
         applyAppearance();
     });
