@@ -1,6 +1,6 @@
 // iDiscord Badges: official badges (iDeveloper, iDonator, ...) on people's profiles, for everyone
 // using iDiscord. Who has which badge is the list in the repo's badges/badges.json; it's checked
-// about once an hour, so new badges show up without an update.
+// when Discord starts and every hour after, so new badges show up without an update.
 
 (function () {
     const BASE = "https://raw.githubusercontent.com/ripjoiner/iDiscord/main/badges/";
@@ -71,7 +71,7 @@
             async function refresh() {
                 if (!native || !native.fetchText) return;
                 try {
-                    const list = parseList(await native.fetchText(BASE + "badges.json?t=" + Math.floor(Date.now() / REFRESH)));
+                    const list = parseList(await native.fetchText(BASE + "badges.json?t=" + Math.floor(Date.now() / 60000)));
                     const icons = {};
                     const old = (st.data && st.data.icons) || {};
                     const oldList = st.data && st.data.list;
@@ -90,8 +90,8 @@
                 }
             }
             st.refresh = refresh;
-            const due = !st.data || Date.now() - (st.data.at || 0) > REFRESH;
-            st.first = setTimeout(refresh, due ? 2000 : REFRESH - (Date.now() - st.data.at));
+            // Show the saved list right away, and fetch the current one shortly after every start.
+            st.first = setTimeout(refresh, 2000);
             st.timer = setInterval(refresh, REFRESH);
         },
 

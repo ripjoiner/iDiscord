@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.5
+- iDiscord Badges checks the badge list every time Discord starts (and every hour after), so new badges show up after a restart.
+
 ## 0.9.4
 - iDiscord Badges: official badges on people's profiles, seen by everyone using iDiscord. The first two are iDeveloper and iDonator, in clear glass. Who has which badge is the list in badges/badges.json, checked about once an hour.
 - Removed Custom Badges.

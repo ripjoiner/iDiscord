@@ -1,6 +1,6 @@
 # iDiscord badges
 
-Badges every iDiscord user sees on people's profiles. iDiscord checks this folder about once an hour, so changes show up without a release.
+Badges every iDiscord user sees on people's profiles. iDiscord checks this folder every time Discord starts, and every hour after, so changes show up without a release.
 
 ## Giving someone a badge
 
