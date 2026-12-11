@@ -851,21 +851,12 @@
     // own extras wait for it, so they don't compete with Discord while it is still drawing.
     var ready = { done: false, queue: [], t0: Date.now() };
     function whenReady(fn) { if (ready.done) { try { fn(); } catch (e) { fail("whenReady", e); } } else ready.queue.push(fn); }
-    var layerSnapshot = null;
-    function snapshotLayers() {
-        try {
-            if (document.querySelector(':is([class*="standardSidebarView_"],[class*="contentRegion_"])')) return; // Settings open: keep the last one
-            layerSnapshot = layerReport();
-        } catch (_) {}
-    }
     function markReady(why) {
         if (ready.done) return;
         ready.done = true;
         if (ready.mo && ready.mo.disconnect) ready.mo.disconnect();
         clearTimeout(ready.cap); clearInterval(ready.tick);
         log("startup: Discord ready after " + (Date.now() - ready.t0) + " ms (" + why + ")");
-        setTimeout(function () { snapshotLayers(); if (layerSnapshot) log("layers: " + JSON.stringify(layerSnapshot)); }, 1500);
-        var snapT = setInterval(snapshotLayers, 3000); if (snapT.unref) snapT.unref();
         var q = ready.queue; ready.queue = [];
         q.forEach(function (fn) { try { fn(); } catch (e) { fail("whenReady", e); } });
     }
@@ -1066,68 +1057,6 @@
             root.removeAttribute("data-idiscord-startup-out");
             startup = { el: null };
         }, 1100);
-    }
-
-    // ---------------------------------------------------------------------------------------
-    // Layer inspector (developer mode): what paints a spot on screen
-    // ---------------------------------------------------------------------------------------
-    function shortClass(el) {
-        var c = typeof el.className === "string" ? el.className : (el.className && el.className.baseVal) || "";
-        var parts = c.split(/\s+/).filter(Boolean).map(function (x) { return x.replace(/_[a-z0-9]{4,}$/i, "_"); });
-        return el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (parts.length ? "." + parts.slice(0, 3).join(".") : "");
-    }
-    // Every element under a point, top to bottom, with whatever background it paints.
-    function inspectPoint(x, y) {
-        if (!document.elementsFromPoint) return "unavailable";
-        var out = [];
-        var list = document.elementsFromPoint(x, y);
-        for (var i = 0; i < list.length && out.length < 14; i++) {
-            var el = list[i], cs = getComputedStyle(el);
-            var bg = cs.backgroundColor, img = cs.backgroundImage, bf = cs.backdropFilter || cs.webkitBackdropFilter;
-            var paints = (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") || (img && img !== "none");
-            out.push(shortClass(el) + (paints ? " [" + (img !== "none" ? img.slice(0, 60) + (img.length > 60 ? "..." : "") + " " : "") + bg + "]" : "") + (bf && bf !== "none" ? " {" + bf.slice(0, 30) + "}" : ""));
-        }
-        return out.join("  >  ");
-    }
-    function layerReport() {
-        var h = window.innerHeight, w = window.innerWidth;
-        var side = document.querySelector(':is([class^="sidebar_"],[class*=" sidebar_"])');
-        var sr = side ? side.getBoundingClientRect() : null;
-        return {
-            corner: inspectPoint(3, h - 3),
-            belowPanel: inspectPoint(60, h - 2),
-            channels: sr ? inspectPoint(Math.round(sr.left + sr.width / 2), Math.round(sr.top + 80)) : "no channel list",
-            htmlClasses: (document.documentElement.className || "").split(/\s+/).filter(function (c) { return /theme|custom|gradient/i.test(c); }).join(" ") || "(none)"
-        };
-    }
-
-    // ---------------------------------------------------------------------------------------
-    // Account panel alignment
-    // ---------------------------------------------------------------------------------------
-    // In Discord the account panel's bottom lines up with the message box's. The Glass themes add
-    // their own spacing around both, so measure them and line the panel up again.
-    var panelAlign = { shift: 0, timer: 0 };
-    function alignPanel() {
-        var root = document.documentElement;
-        var panel = document.querySelector(':is([class^="panels_"],[class*=" panels_"])');
-        if (!root.hasAttribute("data-idiscord-theme")) { if (panel && panel.style.translate) panel.style.removeProperty("translate"); return; }
-        var boxes = document.querySelectorAll(':is([class^="page_"],[class*=" page_"]) :is([class^="channelTextArea_"],[class*=" channelTextArea_"])');
-        if (!panel || !boxes.length) return;
-        var box = boxes[boxes.length - 1];
-        var pr = panel.getBoundingClientRect(), br = box.getBoundingClientRect();
-        if (!pr.height || !br.height) return;
-        var diff = Math.round(br.bottom - pr.bottom);
-        if (!diff) return;
-        var cur = parseFloat(String(panel.style.translate || "0 0").split(" ")[1]) || 0;
-        var next = cur + diff;
-        if (Math.abs(next) > 48) return; // not the layout we know; leave it alone
-        panel.style.setProperty("translate", "0 " + next + "px", "important");
-    }
-    function startPanelAlign() {
-        if (panelAlign.timer || typeof window === "undefined") return;
-        panelAlign.timer = setInterval(function () { try { alignPanel(); } catch (_) {} }, 1000);
-        if (panelAlign.timer.unref) panelAlign.timer.unref();
-        window.addEventListener("resize", function () { setTimeout(function () { try { alignPanel(); } catch (_) {} }, 80); });
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1361,7 +1290,6 @@
             var s = store.all();
             applyPerformance(s);
             applyNotch(s);
-            whenReady(function () { try { startPanelAlign(); } catch (_) {} });
             try { startFullScreenBar(); fsUpdate(); } catch (e) { fail("fullScreenBar", e); }
             var level = perfLevel();
             var theme = null;
@@ -2872,18 +2800,6 @@
                 return part;
             });
         }
-        // Developer mode: what paints the bottom-left corner and the channel list (measured with
-        // Settings closed, a moment before they open).
-        function LayerRows() {
-            var r = layerSnapshot || { corner: "open Settings again to measure", belowPanel: "", channels: "", htmlClasses: "" };
-            var line = function (t, v) { return h(Row, { title: t, description: v || "(nothing)" }); };
-            return h(R.Fragment, null,
-                line("Bottom-left corner", r.corner),
-                line("Under the account panel", r.belowPanel),
-                line("Channel list", r.channels),
-                line("Discord theme classes", r.htmlClasses));
-        }
-
         // Release notes: headings, bullet lists and paragraphs, in any mix.
         function Notes(props) {
             var lines = String(props.text || "").split(/\r?\n/).filter(function (l) { return l.trim(); });
@@ -3366,8 +3282,7 @@
                         control: h(Button, { onClick: function () { diagMsg[1](writeDiagnostics()); } }, "Write") }),
                     dev ? h(Row, { title: "Settings page hook", description: "Developer detail.", control: value(state.patchedModules > 0 ? "applied (" + state.patchedModules + ")" : "not applied") }) : null,
                     dev ? h(Row, { title: "Settings file", description: "Developer detail.", control: value(paths.settings || "unknown") }) : null,
-                    dev ? h(Row, { title: "Full screen", description: fsBar.status || "not checked yet", control: value(fsBar.on ? "title bar hidden" : "title bar shown") }) : null,
-                    dev ? h(LayerRows, null) : null),
+                    dev ? h(Row, { title: "Full screen", description: fsBar.status || "not checked yet", control: value(fsBar.on ? "title bar hidden" : "title bar shown") }) : null),
 
                 h("div", { className: "idc-legal" }, NAME + " is free software under the GPL-3.0 license. It isn't made by or affiliated with Discord. Modifying the Discord client is against Discord's Terms of Service; use it at your own risk.")
             );
@@ -3972,7 +3887,6 @@
         _notch: function () { return notch; },
         _startup: { show: function () { showStartup(); }, hide: function () { hideStartup(); } },
         _markReady: function (why) { markReady(why || "test"); },
-        _layers: function () { return layerReport(); },
         _liquid: function () { return liquid; },
         definePlugin: definePlugin,
         _beginCommunity: beginCommunity,

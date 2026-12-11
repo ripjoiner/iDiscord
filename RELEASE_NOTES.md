@@ -1,3 +1,4 @@
-## For troubleshooting
+## Account panel
 
-- With developer mode on, iDiscord > About shows what draws the bottom-left corner and the channel list, to help track down colour problems.
+- The account panel is back where it was, so the dark corner under it is gone.
+- Removed the developer layer inspector from the About page.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.5
+- Reverted: the account panel is back where it was before 0.7.1, which removes the dark corner under it.
+- Removed the layer inspector from the About page.
+
 ## 0.8.4
 - Developer mode: the About page shows what paints the bottom-left corner, the area under the account panel and the channel list, to track down colour problems.
 
