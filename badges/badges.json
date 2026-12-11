@@ -1,0 +1,8 @@
+{
+  "badges": {
+    "ideveloper": { "name": "iDeveloper", "description": "Works on iDiscord", "icon": "ideveloper.svg" },
+    "idonator": { "name": "iDonator", "description": "Supports iDiscord with a donation", "icon": "idonator.svg" }
+  },
+  "users": {
+  }
+}

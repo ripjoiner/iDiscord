@@ -2878,7 +2878,7 @@
 
     // Category for plugins written before categories existed.
     var LEGACY_CATEGORY = {
-        PlatformIndicators: "Tools", CustomBadges: "Profile", CustomProfile: "Profile", SilentTyping: "Privacy",
+        PlatformIndicators: "Tools", CustomProfile: "Profile", SilentTyping: "Privacy",
         NoTrack: "Privacy", ClearURLs: "Privacy", NoReplyMention: "Chat", AnonymiseFileNames: "Privacy",
         ShowMeYourName: "Chat", NitroEmojis: "Chat", Unindent: "Chat"
     };

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.4
+- iDiscord Badges: official badges on people's profiles, seen by everyone using iDiscord. The first two are iDeveloper and iDonator, in clear glass. Who has which badge is the list in badges/badges.json, checked about once an hour.
+- Removed Custom Badges.
+
 ## 0.9.3
 - iCord Profiles (Plugins > Profile): show your Custom Profile to other iDiscord users. It's mutual: you see someone's profile only while you both have it on. Sign in with Discord once (account id only). Email and phone are never shared, and turning it off deletes your profile from the server.
 

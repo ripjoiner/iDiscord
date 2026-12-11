@@ -95,9 +95,9 @@ const sendOut = async (content, extra) => { await send(content, extra); return l
     assert.strictEqual(new Set(names).size, names.length, "unique plugin names");
     assert.ok(!logs.some(l => /definePlugin\(|failed/.test(l)), "no plugin failed to load: " + logs.filter(l => /failed/.test(l)).join(" | "));
     for (const d of all) assert.ok(d.description && d.description.length > 15, d.name + " has a description");
-    const before = ["PlatformIndicators", "CustomBadges", "CustomProfile", "SilentTyping", "NoTrack", "ClearURLs", "NoReplyMention", "AnonymiseFileNames", "ShowMeYourName", "NitroEmojis", "Unindent"];
+    const before = ["PlatformIndicators", "CustomProfile", "SilentTyping", "NoTrack", "ClearURLs", "NoReplyMention", "AnonymiseFileNames", "ShowMeYourName", "NitroEmojis", "Unindent"];
     const added = all.filter(d => !before.includes(d.name));
-    assert.ok(added.every(d => !mod.plugins.isEnabled(d.name)), "new plugins start off");
+    assert.ok(added.every(d => d.name === "iDiscordBadges" || !mod.plugins.isEnabled(d.name)), "new plugins start off (iDiscord Badges is on for everyone)");
     assert.ok(added.every(d => d.category), "new plugins have a category");
     const on = n => mod.plugins.setEnabled(n, true);
     const off = n => mod.plugins.setEnabled(n, false);
@@ -511,4 +511,5 @@ const sendOut = async (content, extra) => { await send(content, extra); return l
     }
 
     console.log("packs (" + all.length + " plugins: chat, links, fun, declutter, appearance, privacy, tools): OK");
+    process.exit(0);   // iDiscord Badges keeps an hourly timer
 })().catch(e => { console.error(e); process.exit(1); });

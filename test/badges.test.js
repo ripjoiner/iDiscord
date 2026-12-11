@@ -1,4 +1,4 @@
-// Custom Badges: profile hook, only-on-your-profile, editor rendering, and the image downloader.
+// iDiscord Badges (list from the repo, profile hook, badge browser) and the image downloader.
 const assert = require("assert");
 const fs = require("fs");
 const http = require("http");
@@ -6,7 +6,6 @@ const os = require("os");
 const path = require("path");
 const vm = require("vm");
 const React = require("react");
-const { renderToString } = require("react-dom/server");
 
 (async () => {
     // ---- preload: image downloader (real HTTP against a local server)
@@ -33,27 +32,38 @@ const { renderToString } = require("react-dom/server");
     await rejects("not a url", /valid link/);
     server.close();
 
-    // ---- renderer + plugin
+    // ---- renderer + iDiscord Badges (the list and icons come from the repo)
     globalThis.window = globalThis;
     const logs = [];
     let stored = {};
-    globalThis.iDiscordNative = Object.assign({}, native, { getSettings: () => stored, setSettings: o => { stored = o; return true; }, log: m => logs.push(m) });
+    const mem = {};
+    globalThis.localStorage = { getItem: k => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); } };
+    const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="#fff"/></svg>';
+    let list = { badges: { ideveloper: { name: "iDeveloper", description: "Works on iDiscord", icon: "ideveloper.svg" }, idonator: { name: "iDonator", description: "Supports iDiscord", icon: "idonator.svg" },
+        "bad key!": { name: "x", icon: "x.svg" }, sneaky: { name: "Sneaky", icon: "../../evil.svg" } },
+        users: { "111111111111111111": ["idonator", "ideveloper"], "222222222222222222": ["idonator"], "not-an-id": ["idonator"] } };
+    const fetched = [];
+    const fetchText = url => {
+        fetched.push(url);
+        assert.ok(url.startsWith("https://raw.githubusercontent.com/ripjoiner/iDiscord/main/badges/"), "only the repo's badges folder: " + url);
+        if (/badges\.json/.test(url)) return Promise.resolve(JSON.stringify(list));
+        if (/\.svg$/.test(url)) return Promise.resolve(SVG);
+        return Promise.reject(new Error("404"));
+    };
+    globalThis.iDiscordNative = Object.assign({}, native, { getSettings: () => stored, setSettings: o => { stored = o; return true; }, log: m => logs.push(m), fetchText });
     vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../src/renderer/renderer.js"), "utf8"));
-    vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../src/plugins/custom-badges.js"), "utf8"));
+    vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../src/plugins/idiscord-badges.js"), "utf8"));
     const mod = window.iDiscord;
-    assert.deepStrictEqual(mod.plugins.list(), ["CustomBadges"]);
-    assert.strictEqual(mod.plugins.isEnabled("CustomBadges"), false, "off until you turn it on");
+    assert.deepStrictEqual(mod.plugins.list(), ["iDiscordBadges"]);
+    assert.strictEqual(mod.plugins.isEnabled("iDiscordBadges"), true, "on for everyone");
 
-    const auth = { getName: () => "AuthenticationStore", addChangeListener() {}, removeChangeListener() {}, getId: () => "me" };
+    const auth = { getName: () => "AuthenticationStore", addChangeListener() {}, removeChangeListener() {}, getId: () => "111111111111111111" };
     // Profile model shaped like Discord's (getLegacyUsername + getBadges(){...return[...]})
     const modules = {
         1: eval(`(function(e,t,n){class P{constructor(u){this.userId=u;this.badges=[{id:"staff",description:"Discord Staff"}]}getLegacyUsername(){return null}getBadges(){var x=this.badges;return[...x]}}t.P=P})`),
         2: function (e) { e.exports = { Z: auth }; },
-        // Discord's badge directory store
         4: eval(`(function(e,t,n){class S{constructor(){this.m={seed:{badge_id:"seed",name:"Seed"}}}getBadgeById(e,t){return this.m[e]}}S.displayName="BadgeDirectoryStore";t.store=new S})`),
-        // badge browser list: useMemo(()=>null!=n?X.Y.getBadges(n):[],[n]) + its close event name
         5: eval(`(function(e,t,n){var o={Z:{getBadges:function(u){return[{badge_id:"seed"}]}}};t.closed="badge_directory_closed";var useMemo=function(f,d){return f()};t.list=function(n){return useMemo(()=>null!=n?o.Z.getBadges(n):[],[n])}})`),
-        // profile badge: legacy id -> directory id lookup
         6: eval(`(function(e,t,n){var I={t:{VWV0y5:"User Badges"}};var m={lookup:function(x){return x==="staff"?"staff-dir":undefined}};t.label=I.t.VWV0y5;t.badge=function(e){let{legacyBadgeId:a,userId:u,size:s}=e,c=s,d=(0,m.lookup)(a);return d}})`),
         3: function (e) { e.exports = React; }
     };
@@ -69,55 +79,46 @@ const { renderToString } = require("react-dom/server");
     for (const id of [4, 5, 6]) assert.ok(logs.some(l => l.includes("Patched module " + id + " for api:badges")), "badge browser hook " + id + " applied\n" + logs.join("\n"));
 
     const P = req(1).P;
-    assert.deepStrictEqual(new P("me").getBadges().map(b => b.id), ["staff"], "plugin off: nothing added");
+    assert.deepStrictEqual(new P("111111111111111111").getBadges().map(b => b.id), ["staff"], "nothing until the list has loaded");
+    await mod.plugins.get("iDiscordBadges")._st.refresh();
 
-    mod.plugins.setEnabled("CustomBadges", true);
-    const all = Object.assign({}, stored.plugins);
-    all.CustomBadges = Object.assign({}, all.CustomBadges, { badges: [
-        { id: "a", name: "Builder", link: "https://example.com", icon: "data:image/png;base64,AAA" },
-        { id: "b", name: "Night Owl", link: "", icon: "data:image/png;base64,BBB" }
-    ] });
-    mod.store.set("plugins", all);
+    const dev = new P("111111111111111111").getBadges();
+    assert.deepStrictEqual(dev.map(b => b.id), ["idiscord-official-ideveloper", "idiscord-official-idonator", "staff"], "list order, Discord's badges kept");
+    assert.strictEqual(dev[0].description, "iDeveloper", "tooltip");
+    assert.ok(dev[0].iconSrc.startsWith("data:image/svg+xml;base64,"), "icon inlined (Discord only allows data: images)");
+    assert.deepStrictEqual(new P("222222222222222222").getBadges().map(b => b.id), ["idiscord-official-idonator", "staff"], "other people see theirs too");
+    assert.deepStrictEqual(new P("333333333333333333").getBadges().map(b => b.id), ["staff"], "people without a badge");
+    assert.ok(!fetched.some(u => /evil|x\.svg/.test(u)), "bad entries ignored");
 
-    const mine = new P("me").getBadges();
-    assert.deepStrictEqual(mine.map(b => b.id), ["idiscord-badge-a", "idiscord-badge-b", "staff"], "your badges first, Discord's kept, order kept");
-    assert.strictEqual(mine[0].description, "Builder", "tooltip");
-    assert.strictEqual(mine[0].iconSrc, "data:image/png;base64,AAA");
-    assert.strictEqual(mine[0].link, "https://example.com");
-    assert.strictEqual(mine[0].infoLabel, "Custom badge");
-    assert.strictEqual(mine[1].link, undefined, "no link when none given");
-    assert.deepStrictEqual(new P("someone-else").getBadges().map(b => b.id), ["staff"], "only on your own profile");
+    // badge browser
+    const browser = req(5).list("111111111111111111");
+    assert.deepStrictEqual(browser.map(b => b.badge_id), ["idiscord-official-ideveloper", "idiscord-official-idonator", "seed"]);
+    const dir = req(4).store.getBadgeById("idiscord-official-idonator");
+    assert.strictEqual(dir.name, "iDonator");
+    assert.strictEqual(dir.info_label, "iDiscord");
+    assert.strictEqual(req(6).badge({ legacyBadgeId: "idiscord-official-idonator", userId: "111111111111111111" }), "idiscord-official-idonator", "profile badge opens in the browser");
 
-    // badge browser: listed under "Your badges", resolvable by id, opens from the profile
-    const browser = req(5).list("me");
-    assert.deepStrictEqual(browser.map(b => b.badge_id), ["idiscord-badge-a", "idiscord-badge-b", "seed"], "your badges listed first, Discord's kept");
-    assert.deepStrictEqual(req(5).list("someone-else").map(b => b.badge_id), ["seed"], "not on other people's badge browser");
-    const dir = req(4).store.getBadgeById("idiscord-badge-a");
-    assert.strictEqual(dir.name, "Builder");
-    assert.strictEqual(dir.info_label, "Custom badge");
-    assert.strictEqual(dir.simple_icon_url, "data:image/png;base64,AAA");
-    assert.strictEqual(dir.owned, true);
-    assert.deepStrictEqual(dir.tiers, []);
-    assert.strictEqual(req(4).store.getBadgeById("seed").name, "Seed", "Discord's own badges still resolve");
-    assert.strictEqual(req(6).badge({ legacyBadgeId: "idiscord-badge-b", userId: "me" }), "idiscord-badge-b", "profile badge opens in the browser");
-    assert.strictEqual(req(6).badge({ legacyBadgeId: "staff", userId: "me" }), "staff-dir", "Discord's own mapping untouched");
-    assert.strictEqual(req(6).badge({ legacyBadgeId: "nope", userId: "me" }), undefined);
+    // list changes: badge taken away; icons aren't downloaded again
+    const svgFetches = fetched.filter(u => u.endsWith(".svg")).length;
+    list = Object.assign({}, list, { users: { "111111111111111111": ["ideveloper"] } });
+    await mod.plugins.get("iDiscordBadges")._st.refresh();
+    assert.deepStrictEqual(new P("111111111111111111").getBadges().map(b => b.id), ["idiscord-official-ideveloper", "staff"]);
+    assert.deepStrictEqual(new P("222222222222222222").getBadges().map(b => b.id), ["staff"]);
+    assert.strictEqual(fetched.filter(u => u.endsWith(".svg")).length, svgFetches, "icons reused");
 
-    mod.plugins.setEnabled("CustomBadges", false);
-    assert.deepStrictEqual(new P("me").getBadges().map(b => b.id), ["staff"], "turning it off removes them immediately");
-    assert.deepStrictEqual(req(5).list("me").map(b => b.badge_id), ["seed"], "and from the badge browser");
+    // offline: the last list is kept (cached between starts)
+    assert.ok(mem["idiscord-badges-v1"], "cached");
 
-    // ---- editor renders (in the plugin's settings window)
-    const fakeWreq = function () {}; fakeWreq.c = req.c;
-    globalThis.webpackChunkdiscord_app = []; globalThis.webpackChunkdiscord_app.push = c => { if (c[2]) c[2](fakeWreq); return 0; };
-    mod.buildLayout({ key: "$Root", buildLayout: () => [{ key: "billing_section" }] });
-    const pages = mod._makePages();
-    const html = renderToString(React.createElement(pages.PluginModal, { def: mod.plugins.get("CustomBadges"), onClose() {}, onChange() {} }));
-    for (const t of ["Your Badges", "Drag to rearrange", "Add", "New badge", "Name", "My super badge", "Clickable link (optional)", "https://example.com",
-        "Icon", "https://... or import an image", "Import", "Add badge", "only visible to you, on this client", "idc-modal-wide", 'aria-label="Builder"', 'aria-label="Night Owl"']) {
-        assert.ok(html.includes(t), "editor shows " + t);
-    }
-    assert.ok(!/[\u{1F300}-\u{1FAFF}☀-➿]/u.test(html), "no emoji in the UI");
+    mod.plugins.setEnabled("iDiscordBadges", false);
+    assert.deepStrictEqual(new P("111111111111111111").getBadges().map(b => b.id), ["staff"], "turning it off removes them");
+    mod.plugins.setEnabled("iDiscordBadges", true);
+    assert.deepStrictEqual(new P("111111111111111111").getBadges().map(b => b.id), ["idiscord-official-ideveloper", "staff"], "back on: shown from the cache straight away");
 
-    console.log("badges (downloader, profile hook, privacy, editor): OK");
+    // the real list file in the repo is valid
+    const real = JSON.parse(fs.readFileSync(path.join(__dirname, "../badges/badges.json"), "utf8"));
+    for (const k of Object.keys(real.badges)) assert.ok(fs.existsSync(path.join(__dirname, "../badges", real.badges[k].icon)), "icon file exists for " + k);
+    for (const id of Object.keys(real.users)) assert.ok(/^\d{15,21}$/.test(id) && real.users[id].every(k => real.badges[k]), "valid entry " + id);
+
+    console.log("badges (downloader, iDiscord badges from the repo list, profile hook, badge browser): OK");
+    process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });
