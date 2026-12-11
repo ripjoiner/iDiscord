@@ -270,6 +270,105 @@ function readThemes() {
     return themes.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
 }
 
+// ---- iCord Profiles ---------------------------------------------------------------------------
+// Talks to the iCord Profiles server (server/icord-profiles), and nowhere else.
+const PROFILES_SERVER = process.env.IDISCORD_TEST_PROFILES_SERVER || "";
+const SIGNIN_PORT = Number(process.env.IDISCORD_TEST_SIGNIN_PORT) || 53134;   // must match the server's REDIRECT_URI
+const PROFILE_PATHS = /^\/(config|auth\/token|me|members|profile\/\d{15,21}|image\/\d{15,21}\/[0-9a-f]{64})$/;
+
+function httpSend(method, url, options) {
+    options = options || {};
+    return new Promise((resolve, reject) => {
+        const u = new URL(url);
+        const mod = u.protocol === "https:" ? require("https") : u.protocol === "http:" && process.env.IDISCORD_TEST_PROFILES_SERVER ? require("http") : null;
+        if (!mod) return reject(new Error("iCord Profiles only connects over https."));
+        const body = options.body == null ? null : Buffer.from(options.body, "utf8");
+        const headers = Object.assign({ "User-Agent": "iDiscord", Accept: "application/json" }, options.headers || {});
+        if (body) { headers["Content-Type"] = "application/json"; headers["Content-Length"] = body.length; }
+        const req = mod.request(u, { method, headers }, res => {
+            const chunks = []; let size = 0;
+            res.on("data", c => { size += c.length; if (size > 4 * 1024 * 1024) { req.destroy(); reject(new Error("The server sent too much.")); } else chunks.push(c); });
+            res.on("end", () => resolve({ status: res.statusCode || 0, body: Buffer.concat(chunks).toString("utf8") }));
+            res.on("error", reject);
+        });
+        req.on("error", err => reject(new Error((err && err.code === "ENOTFOUND") ? "Couldn't connect. Check your internet connection." : "Couldn't reach the iCord Profiles server.")));
+        req.setTimeout(options.timeout || 20000, () => { req.destroy(); reject(new Error("The iCord Profiles server took too long to answer.")); });
+        if (body) req.write(body);
+        req.end();
+    });
+}
+
+// -> { status, data }. Errors from the server come back as data.error.
+async function profilesRequest(method, apiPath, body, token) {
+    if (!PROFILES_SERVER) throw new Error("iCord Profiles isn't set up on this version yet.");
+    method = String(method || "GET").toUpperCase();
+    if (!/^(GET|PUT|POST|DELETE)$/.test(method) || !PROFILE_PATHS.test(String(apiPath))) throw new Error("Not an iCord Profiles request.");
+    const headers = {};
+    if (token) {
+        if (!/^v1\.\d{15,21}\.\d{1,12}\.[A-Za-z0-9_-]{43}$/.test(String(token))) throw new Error("Bad sign-in token.");
+        headers.Authorization = "Bearer " + token;
+    }
+    const res = await httpSend(method, PROFILES_SERVER.replace(/\/+$/, "") + apiPath, { headers, body: body === undefined ? null : JSON.stringify(body) });
+    let data = null;
+    try { data = JSON.parse(res.body); } catch (_) {}
+    return { status: res.status, data: data || {} };
+}
+
+// Sign in with Discord: opens Discord's authorize page in the browser, with this computer
+// (127.0.0.1) as the return address, so the sign-in can only come back here. The server swaps the
+// code for an iDiscord token. Only your account id is read; Discord's own token is handed back.
+let signInRunning = null;
+function profilesSignIn() {
+    if (signInRunning) return signInRunning;
+    signInRunning = (async () => {
+        const cfg = await profilesRequest("GET", "/config");
+        if (cfg.status !== 200 || !/^\d+$/.test(String(cfg.data.clientId || ""))) throw new Error(cfg.data.error || "The iCord Profiles server isn't ready.");
+        const state = require("crypto").randomBytes(24).toString("hex");
+        const redirect = "http://127.0.0.1:" + SIGNIN_PORT + "/callback";
+        const authorize = "https://discord.com/oauth2/authorize?" + new URLSearchParams({
+            client_id: cfg.data.clientId, response_type: "code", scope: "identify", redirect_uri: redirect, state, prompt: "none"
+        }).toString();
+        const code = await new Promise((resolve, reject) => {
+            const page = (res, title, text) => {
+                res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", Connection: "close" });
+                res.end("<!doctype html><meta charset=utf-8><title>iCord Profiles</title><body style=\"margin:0;height:100vh;display:grid;place-items:center;background:#111214;color:#f2f3f5;font:15px -apple-system,Segoe UI,sans-serif\"><div style=\"text-align:center;max-width:360px\"><div style=\"font-size:22px;font-weight:600;margin-bottom:8px\">" + title + "</div><div style=\"color:#949ba4;line-height:1.5\">" + text + "</div></div>");
+            };
+            let done = false;
+            const finish = (err, value) => {
+                if (done) return; done = true;
+                clearTimeout(timer);
+                // Free the port right away (the page is already sent), and drop open connections so a browser
+                // can't reuse one for a later sign-in.
+                try { server.close(); } catch (_) {}
+                setTimeout(() => { try { server.closeAllConnections(); } catch (_) {} }, 200);
+                err ? reject(err) : resolve(value);
+            };
+            const server = require("http").createServer((req, res) => {
+                const u = new URL(req.url, "http://127.0.0.1");
+                if (u.pathname !== "/callback" || u.searchParams.get("state") !== state) { res.writeHead(404, { Connection: "close" }); return res.end(); }
+                if (u.searchParams.get("error")) {
+                    page(res, "Sign-in cancelled", "You can close this tab and go back to Discord.");
+                    return finish(new Error("Sign-in was cancelled."));
+                }
+                const c = u.searchParams.get("code") || "";
+                page(res, "Signed in", "iCord Profiles is ready. You can close this tab and go back to Discord.");
+                finish(null, c);
+            });
+            const timer = setTimeout(() => finish(new Error("Sign-in timed out. Try again.")), 5 * 60 * 1000);
+            server.on("error", err => finish(new Error(err && err.code === "EADDRINUSE" ? "Port " + SIGNIN_PORT + " is in use by another app. Close it and try again." : "Couldn't start the sign-in.")));
+            server.listen(SIGNIN_PORT, "127.0.0.1", () => {
+                if (process.env.IDISCORD_TEST_PROFILES_SERVER) { global.__idiscordAuthorizeUrl = authorize; return; }
+                require("electron").shell.openExternal(authorize).catch(() => finish(new Error("Couldn't open your browser.")));
+            });
+        });
+        const res = await profilesRequest("POST", "/auth/token", { code });
+        if (res.status !== 200 || !res.data.token) throw new Error(res.data.error || "Sign-in failed. Try again.");
+        return { token: res.data.token, id: String(res.data.id), username: String(res.data.username || ""), expires: Number(res.data.expires) || 0 };
+    })();
+    signInRunning.then(() => { signInRunning = null; }, () => { signInRunning = null; });
+    return signInRunning;
+}
+
 // Download an image for a plugin (e.g. a custom badge icon) and return it as a data: URL.
 // Discord's page may only load images from a short list of hosts, but data: URLs are always allowed,
 // so plugins store icons inline. Limited to http(s), image types, 2 MB, 10 seconds.
@@ -323,6 +422,11 @@ contextBridge.exposeInMainWorld("iDiscordNative", {
     log: message => log(message),
     getThemes: () => readThemes(),
     fetchImage: url => fetchImage(url),
+    profiles: {
+        available: () => !!PROFILES_SERVER,
+        request: (method, apiPath, body, token) => profilesRequest(method, apiPath, body, token),
+        signIn: () => profilesSignIn()
+    },
     getVersions: () => ({ electron: process.versions.electron, chrome: process.versions.chrome, idiscord: readVersion() }),
     paths: { settings: settingsFile, log: logFile, themes: themesDir, userThemes: userThemesDir, userPlugins: userPluginsDir, root: rootDir },
     safeMode: () => safeMode,

@@ -1,0 +1,62 @@
+# Deploys the iCord Profiles server to Cloudflare Workers (free plan).
+# Needs these repository secrets (Settings > Secrets and variables > Actions):
+#   CLOUDFLARE_API_TOKEN    token with the "Edit Cloudflare Workers" template plus D1 Edit
+#   CLOUDFLARE_ACCOUNT_ID   from the Cloudflare dashboard (Workers & Pages, right side)
+#   DISCORD_CLIENT_ID       Discord Developer Portal > your app > OAuth2
+#   DISCORD_CLIENT_SECRET   same page ("Reset Secret")
+name: Profiles server
+
+# Run it from the Actions tab ("Profiles server" > Run workflow) after changing the server.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: profiles-server
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/icord-profiles
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check secrets
+        run: |
+          missing=""
+          for s in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do [ -n "${!s}" ] || missing="$missing $s"; done
+          [ -n "${{ secrets.DISCORD_CLIENT_ID }}" ] || missing="$missing DISCORD_CLIENT_ID"
+          [ -n "${{ secrets.DISCORD_CLIENT_SECRET }}" ] || missing="$missing DISCORD_CLIENT_SECRET"
+          if [ -n "$missing" ]; then echo "::error::Missing repository secrets:$missing"; exit 1; fi
+      - name: Install Wrangler
+        run: npm install --no-save wrangler@4
+      - name: Database
+        run: |
+          id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name=="icord-profiles") | .uuid')
+          if [ -z "$id" ]; then
+            npx wrangler d1 create icord-profiles
+            id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name=="icord-profiles") | .uuid')
+          fi
+          [ -n "$id" ] || { echo "::error::Couldn't create the D1 database"; exit 1; }
+          sed "s/__DATABASE_ID__/$id/" wrangler.toml.in > wrangler.toml
+          npx wrangler d1 execute icord-profiles --remote --file schema.sql --yes
+      - name: Deploy
+        run: |
+          npx wrangler deploy | tee deploy.log
+          printf '{"DISCORD_CLIENT_ID":"%s","DISCORD_CLIENT_SECRET":"%s"}' "$CID" "$CSECRET" > secrets.json
+          npx wrangler secret bulk secrets.json
+          rm -f secrets.json
+          url=$(grep -o 'https://[a-z0-9.-]*workers\.dev' deploy.log | head -1)
+          echo "Server address: $url"
+          echo "### iCord Profiles server: $url" >> "$GITHUB_STEP_SUMMARY"
+          curl -fsS "$url/config" > /dev/null && echo "Server answers."
+        env:
+          CID: ${{ secrets.DISCORD_CLIENT_ID }}
+          CSECRET: ${{ secrets.DISCORD_CLIENT_SECRET }}

@@ -1,0 +1,10 @@
+# Filled in by .github/workflows/profiles-server.yml (it creates the database the first time).
+name = "icord-profiles"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "icord-profiles"
+database_id = "__DATABASE_ID__"

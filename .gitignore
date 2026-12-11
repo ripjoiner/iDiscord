@@ -7,3 +7,5 @@ launcher/node_modules/
 launcher/out/
 launcher/bundle.json
 launcher/asar.js
+server/icord-profiles/wrangler.toml
+server/icord-profiles/node_modules

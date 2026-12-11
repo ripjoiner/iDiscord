@@ -64,6 +64,9 @@
         frameSku: null, nameplateSku: null, displayNameStyles: null
     };
 
+    // Profiles other iDiscord users share with you (filled by the iCord Profiles plugin): id -> settings.
+    const remote = new Map();
+
     const iconUrl = hash => CDN + "/badge-icons/" + hash + ".png";
     const decorationUrl = asset => CDN + "/avatar-decoration-presets/" + asset + ".png?size=96&passthrough=false";
 
@@ -132,6 +135,9 @@
         start(ctx) {
             const state = this._state = { restore: [], timer: null, observer: null, gen: 0, cache: new WeakMap(), selfId: null };
             const cfg = () => Object.assign({}, EMPTY, ctx.settings.get("profile") || {});
+            // Settings for any user we change: yours, or one shared with you. null = leave them alone.
+            const cfgFor = id => !id ? null : id === state.selfId ? cfg() : remote.has(id) ? Object.assign({}, EMPTY, remote.get(id)) : null;
+            const isOurs = id => !!id && (id === state.selfId || remote.has(id));
 
             // ---- A copy of one of Discord's objects with overrides layered on top.
             // Discord freezes many of its records, and a Proxy may not report a different value for a
@@ -192,8 +198,10 @@
                 return proxy;
             }
 
-            function userOverrides() {
-                const c = cfg(), o = {};
+            function userOverrides(real) {
+                const c = cfgFor(real && real.id), o = {};
+                if (!c) return o;
+                const self = real.id === state.selfId;
                 if (c.username) o.username = c.username;
                 if (c.displayName) o.globalName = c.displayName;
                 if (c.avatar) {
@@ -214,10 +222,10 @@
                 if (c.simulateNitro && c.displayNameStyles) o.displayNameStyles = c.displayNameStyles;
                 if (c.simulateNitro && c.nameplateSku) {
                     const plate = shopItem(c.nameplateSku);
-                    if (plate) o.collectibles = Object.assign({}, state.realCollectibles || {}, { nameplate: plate });
+                    if (plate) o.collectibles = Object.assign({}, (real && real.collectibles) || {}, { nameplate: plate });
                 }
-                if (c.email) o.email = c.email;
-                if (c.phone) o.phone = c.phone;
+                if (self && c.email) o.email = c.email;
+                if (self && c.phone) o.phone = c.phone;
                 return o;
             }
 
@@ -265,7 +273,8 @@
             }
 
             function profileOverrides(real) {
-                const c = cfg(), o = {};
+                const c = cfgFor(real && real.userId), o = {};
+                if (!c) return o;
                 if (c.bio) o.bio = c.bio;
                 if (c.pronouns) o.pronouns = c.pronouns;
                 if (c.simulateNitro) {
@@ -317,10 +326,9 @@
             }
 
             // ---- Swap CDN avatar/banner images for the local ones
-            function swapAttr(el, attr, c) {
+            function swapAttr(el, attr, c, id) {
                 const v = el.getAttribute(attr);
                 if (!v || v.indexOf(CDN) === -1 && v.indexOf("/avatars/") === -1 && v.indexOf("/banners/") === -1) return;
-                const id = state.selfId;
                 let next = v;
                 if (c.avatar && v.indexOf("/avatars/" + id + "/") !== -1) {
                     next = attr === "style" ? v.replace(/url\((["']?)[^)"']*\/avatars\/\d+\/[^)"']*\1\)/g, 'url("' + c.avatar + '")') : c.avatar;
@@ -331,15 +339,17 @@
             }
 
             function sweep(root) {
-                const c = cfg();
-                if (!state.selfId || (!c.avatar && !c.banner)) return;
-                const id = state.selfId;
-                const sel = '[src*="/avatars/' + id + '/"],[src*="/banners/' + id + '/"],[href*="/avatars/' + id + '/"],[style*="/banners/' + id + '/"],[style*="/avatars/' + id + '/"],[srcset*="/avatars/' + id + '/"]';
-                const nodes = root.nodeType === 1 ? [root].concat(Array.from(root.querySelectorAll(sel))) : [];
-                nodes.forEach(el => {
-                    if (el.nodeType !== 1) return;
-                    ["src", "href", "style"].forEach(a => { if (el.hasAttribute(a)) swapAttr(el, a, c); });
-                    if (el.hasAttribute("srcset") && c.avatar && el.getAttribute("srcset").indexOf("/avatars/" + id + "/") !== -1) el.removeAttribute("srcset");
+                if (!state.selfId || root.nodeType !== 1) return;
+                [state.selfId].concat(Array.from(remote.keys())).forEach(id => {
+                    const c = cfgFor(id);
+                    if (!c || (!c.avatar && !c.banner)) return;
+                    const sel = '[src*="/avatars/' + id + '/"],[src*="/banners/' + id + '/"],[href*="/avatars/' + id + '/"],[style*="/banners/' + id + '/"],[style*="/avatars/' + id + '/"],[srcset*="/avatars/' + id + '/"]';
+                    const nodes = [root].concat(Array.from(root.querySelectorAll(sel)));
+                    nodes.forEach(el => {
+                        if (el.nodeType !== 1) return;
+                        ["src", "href", "style"].forEach(a => { if (el.hasAttribute(a)) swapAttr(el, a, c, id); });
+                        if (el.hasAttribute("srcset") && c.avatar && el.getAttribute("srcset").indexOf("/avatars/" + id + "/") !== -1) el.removeAttribute("srcset");
+                    });
                 });
             }
 
@@ -563,11 +573,12 @@
                 const auth = ctx.findStore("AuthenticationStore");
                 if (!users || !profiles || !auth || !auth.getId || !auth.getId()) return false;
                 state.selfId = auth.getId();
-                const isSelfUser = u => u && u.id === state.selfId;
-                const isSelfProfile = p => p && p.userId === state.selfId;
-                state.origGetUser = wrap(users, "getUser", isSelfUser, u => { state.realCollectibles = u.collectibles; return layered(u, userOverrides); });
-                wrap(users, "getCurrentUser", isSelfUser, u => { state.realCollectibles = u.collectibles; return layered(u, userOverrides); });
-                wrap(profiles, "getUserProfile", isSelfProfile, p => layered(p, () => profileOverrides(p)));
+                // Your account, plus anyone whose profile is shared with you (iCord Profiles).
+                const isOurUser = u => u && isOurs(u.id);
+                const isOurProfile = p => p && isOurs(p.userId);
+                state.origGetUser = wrap(users, "getUser", isOurUser, u => layered(u, () => userOverrides(u)));
+                wrap(users, "getCurrentUser", isOurUser, u => layered(u, () => userOverrides(u)));
+                wrap(profiles, "getUserProfile", isOurProfile, p => layered(p, () => profileOverrides(p)));
                 state.users = users;
                 state.profiles = profiles;
                 if (!installUnlockAll()) ctx.log("couldn't find CollectiblesPurchaseStore; Discord's own pickers won't show everything unlocked");
@@ -618,6 +629,21 @@
     });
 
     const plugin = iDiscord.plugins.get("CustomProfile");
+
+    // For iCord Profiles: show other people's shared profiles. Each value is Custom Profile settings
+    // (the same shape as yours). Only applied while Custom Profile is on.
+    function remoteChanged() {
+        const st = plugin._state;
+        if (st && st.refresh) st.refresh();
+    }
+    plugin.shared = {
+        set(id, settings) { if (!id) return; remote.set(String(id), Object.assign({}, settings || {}, { email: "", phone: "" })); remoteChanged(); },
+        setAll(entries) { remote.clear(); (entries || []).forEach(([id, settings]) => remote.set(String(id), Object.assign({}, settings || {}, { email: "", phone: "" }))); remoteChanged(); },
+        delete(id) { if (remote.delete(String(id))) remoteChanged(); },
+        clear() { if (remote.size) { remote.clear(); remoteChanged(); } },
+        has: id => remote.has(String(id)),
+        ids: () => Array.from(remote.keys())
+    };
 
     // ------------------------------------------------------------------------------------------
     // Avatar decorations: read from Discord's shop catalog through Discord's own request client.

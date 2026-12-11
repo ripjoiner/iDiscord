@@ -1,0 +1,5 @@
+{
+  "name": "icord-profiles-server",
+  "private": true,
+  "type": "module"
+}
