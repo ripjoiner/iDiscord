@@ -841,6 +841,35 @@
     }
 
     // ---------------------------------------------------------------------------------------
+    // Account panel alignment
+    // ---------------------------------------------------------------------------------------
+    // In Discord the account panel's bottom lines up with the message box's. The Glass themes add
+    // their own spacing around both, so measure them and line the panel up again.
+    var panelAlign = { shift: 0, timer: 0 };
+    function alignPanel() {
+        var root = document.documentElement;
+        var panel = document.querySelector(':is([class^="panels_"],[class*=" panels_"])');
+        if (!root.hasAttribute("data-idiscord-theme")) { if (panel && panel.style.translate) panel.style.removeProperty("translate"); return; }
+        var boxes = document.querySelectorAll(':is([class^="page_"],[class*=" page_"]) :is([class^="channelTextArea_"],[class*=" channelTextArea_"])');
+        if (!panel || !boxes.length) return;
+        var box = boxes[boxes.length - 1];
+        var pr = panel.getBoundingClientRect(), br = box.getBoundingClientRect();
+        if (!pr.height || !br.height) return;
+        var diff = Math.round(br.bottom - pr.bottom);
+        if (!diff) return;
+        var cur = parseFloat(String(panel.style.translate || "0 0").split(" ")[1]) || 0;
+        var next = cur + diff;
+        if (Math.abs(next) > 48) return; // not the layout we know; leave it alone
+        panel.style.setProperty("translate", "0 " + next + "px", "important");
+    }
+    function startPanelAlign() {
+        if (panelAlign.timer || typeof window === "undefined") return;
+        panelAlign.timer = setInterval(function () { try { alignPanel(); } catch (_) {} }, 1000);
+        if (panelAlign.timer.unref) panelAlign.timer.unref();
+        window.addEventListener("resize", function () { setTimeout(function () { try { alignPanel(); } catch (_) {} }, 80); });
+    }
+
+    // ---------------------------------------------------------------------------------------
     // Full screen title bar
     // ---------------------------------------------------------------------------------------
     // Discord draws its own title bar, so in full screen it would stay on screen. Like a Mac app in
@@ -1071,6 +1100,7 @@
             var s = store.all();
             applyPerformance(s);
             applyNotch(s);
+            try { startPanelAlign(); } catch (_) {}
             try { startFullScreenBar(); fsUpdate(); } catch (e) { fail("fullScreenBar", e); }
             var level = perfLevel();
             var theme = null;

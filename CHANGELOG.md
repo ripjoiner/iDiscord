@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.1
+- The account panel lines up with the bottom of the message box again, like in Discord.
+
 ## 0.7.0
 - The notch: a MacBook-style notch at the top of the screen in full screen. It shows who's typing to you and your unread DMs, and pops out with new direct messages. Click it for quick DMs with a reply box, or switch to Servers to jump to a server.
 - The dock is gone, and your servers are back in Discord's own column on the left.
