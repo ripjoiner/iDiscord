@@ -47,8 +47,23 @@ jobs:
           [ -n "$id" ] || { echo "::error::Couldn't create the D1 database"; exit 1; }
           sed "s/__DATABASE_ID__/$id/" wrangler.toml.in > wrangler.toml
           npx wrangler d1 execute icord-profiles --remote --file schema.sql --yes
-      - name: Deploy
+      - name: workers.dev address
         run: |
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          have=$(curl -sS -H "$auth" "$api" | jq -r '.result.subdomain // empty')
+          if [ -z "$have" ]; then
+            for name in ripjoiner icord-ripjoiner "icord-$(openssl rand -hex 3)"; do
+              ok=$(curl -sS -X PUT -H "$auth" -H "Content-Type: application/json" --data "{\"subdomain\":\"$name\"}" "$api" | jq -r '.success')
+              if [ "$ok" = "true" ]; then have=$name; break; fi
+            done
+          fi
+          [ -n "$have" ] || { echo "::error::Couldn't register a workers.dev subdomain"; exit 1; }
+          echo "workers.dev subdomain: $have"
+      - name: Deploy
+        shell: bash
+        run: |
+          set -eo pipefail
           npx wrangler deploy | tee deploy.log
           printf '{"DISCORD_CLIENT_ID":"%s","DISCORD_CLIENT_SECRET":"%s"}' "$CID" "$CSECRET" > secrets.json
           npx wrangler secret bulk secrets.json
