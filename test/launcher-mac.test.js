@@ -1,6 +1,6 @@
 // The launcher on a Mac: Discord as /Applications/Discord.app, against a fake install.
 const assert = require("assert");
-const fs = require("fs");
+const fs = (function () { try { return require("original-fs"); } catch (_) { return require("fs"); } })();
 const os = require("os");
 const path = require("path");
 

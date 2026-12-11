@@ -66,7 +66,7 @@ jobs:
   # The launcher (iDiscord-Launcher.exe), built on Windows and added to the same release.
   launcher:
     needs: release
-    if: needs.release.outputs.created == 'true'
+    if: needs.release.outputs.created == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -95,7 +95,7 @@ jobs:
   # The Mac launcher (iDiscord-Launcher-mac.dmg), for Intel and Apple silicon, added to the same release.
   launcher-mac:
     needs: release
-    if: needs.release.outputs.created == 'true'
+    if: needs.release.outputs.created == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
