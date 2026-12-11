@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.2
+- The Mac launcher's build is fixed, so iDiscord-Launcher-mac.dmg is attached to the release.
+
 ## 0.9.1
 - iDiscord Launcher for Mac (iDiscord-Launcher-mac.dmg), for Intel and Apple silicon. It finds Discord, Discord PTB and Discord Canary in Applications and installs, updates and uninstalls iDiscord the same way as on Windows.
 

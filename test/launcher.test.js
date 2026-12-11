@@ -5,6 +5,7 @@ const os = require("os");
 const path = require("path");
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "idiscord-launcher-"));
+process.env.IDISCORD_TEST_PLATFORM = "win32"; // the Windows layout, whatever this test runs on
 process.env.IDISCORD_TEST_LOCAL = path.join(tmp, "Local");
 process.env.IDISCORD_TEST_ROAMING = path.join(tmp, "Roaming");
 const core = require("../launcher/core.js");
