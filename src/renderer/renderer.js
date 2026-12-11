@@ -875,7 +875,8 @@
             for (var i = 0; i < list.length; i++) slices[slices.length - 1] += list[i].addedNodes.length;
         });
         ready.mo.observe(document.body, { childList: true, subtree: true });
-        ready.tick = setInterval(function () {
+        ready.tick = setInterval(function () { try { readyTick(); } catch (_) {} }, 150);
+        function readyTick() {
             if (ready.done) { clearInterval(ready.tick); return; }
             var recent = slices[0] + slices[1] + slices[2];
             slices.shift(); slices.push(0);
@@ -887,7 +888,7 @@
             } else if (quiet && now - start > 4000 && document.querySelectorAll("#app-mount *").length > 40) {
                 markReady("other screen"); // e.g. the login page, which has no channel list
             }
-        }, 150);
+        }
         if (ready.tick && ready.tick.unref) ready.tick.unref();
         // Never hold things back for long, even if Discord is slow to connect.
         ready.cap = setTimeout(function () { markReady("time limit"); }, 12000);
