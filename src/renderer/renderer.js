@@ -977,15 +977,27 @@
     ].join("\n");
     // The title bar is the full-width strip that holds the window's Minimise button.
     function findTitleBar() {
-        var btn = document.querySelector('[aria-label="Minimize"],[aria-label="Minimise"]');
-        if (!btn) return null;
-        var el = btn.parentElement, w = window.innerWidth;
-        while (el && el !== document.body) {
-            var r = el.getBoundingClientRect();
-            if (r.width >= w * 0.9 && r.height > 0 && r.height <= 80) return el;
-            if (r.height > 80) return null;
-            el = el.parentElement;
+        var info = { buttons: 0, path: [] };
+        fsBar.info = info;
+        var btns = document.querySelectorAll('[aria-label="Minimize"],[aria-label="Minimise"],[aria-label="Maximize"],[aria-label="Maximise"],[aria-label="Restore"]');
+        info.buttons = btns.length;
+        var w = window.innerWidth;
+        for (var b = 0; b < btns.length; b++) {
+            var el = btns[b].parentElement, steps = 0;
+            while (el && el !== document.body && steps < 12) {
+                var r = el.getBoundingClientRect();
+                if (b === 0) info.path.push(Math.round(r.width) + "x" + Math.round(r.height));
+                if (r.width >= w * 0.9 && r.height > 0 && r.height <= 80) { info.found = "button"; return el; }
+                el = el.parentElement; steps++;
+            }
         }
+        // Fallback: a thin full-width strip at the very top of the page.
+        var candidates = document.querySelectorAll(':is([class^="bar_"],[class*=" bar_"],[class^="titleBar_"],[class*=" titleBar_"])');
+        for (var c = 0; c < candidates.length; c++) {
+            var cr = candidates[c].getBoundingClientRect();
+            if (cr.top <= 1 && cr.width >= w * 0.9 && cr.height > 0 && cr.height <= 80) { info.found = "class"; return candidates[c]; }
+        }
+        info.found = "none";
         return null;
     }
     function isFullScreen() {
@@ -1014,6 +1026,11 @@
             root.removeAttribute("data-idiscord-titlebar-peek");
         }
         fsBar.on = want && !!fsBar.bar;
+        var nf = null; try { nf = native && native.isFullScreen ? native.isFullScreen() : "no bridge"; } catch (_) { nf = "error"; }
+        fsBar.status = "setting " + !!store.all().fullScreen + ", window " + nf + ", size " + window.outerWidth + "x" + window.outerHeight +
+            " / screen " + (typeof screen !== "undefined" ? screen.width + "x" + screen.height : "?") + ", bar " +
+            (fsBar.bar ? "found (" + ((fsBar.info && fsBar.info.found) || "kept") + ")" : "not found" + (fsBar.info ? " (" + fsBar.info.buttons + " buttons, " + fsBar.info.path.join(" > ") + ")" : ""));
+        if (fsBar.lastStatus !== fsBar.status) { fsBar.lastStatus = fsBar.status; log("full screen: " + fsBar.status); }
     }
     function fsPeek(show) {
         var root = document.documentElement;
@@ -3097,7 +3114,8 @@
                     h(Row, { title: "Write diagnostics to the log", description: diagMsg[0] || "Adds details about this Discord build to the log, to help fix a problem. Nothing is sent anywhere.",
                         control: h(Button, { onClick: function () { diagMsg[1](writeDiagnostics()); } }, "Write") }),
                     dev ? h(Row, { title: "Settings page hook", description: "Developer detail.", control: value(state.patchedModules > 0 ? "applied (" + state.patchedModules + ")" : "not applied") }) : null,
-                    dev ? h(Row, { title: "Settings file", description: "Developer detail.", control: value(paths.settings || "unknown") }) : null),
+                    dev ? h(Row, { title: "Settings file", description: "Developer detail.", control: value(paths.settings || "unknown") }) : null,
+                    dev ? h(Row, { title: "Full screen", description: fsBar.status || "not checked yet", control: value(fsBar.on ? "title bar hidden" : "title bar shown") }) : null),
 
                 h("div", { className: "idc-legal" }, NAME + " is free software under the GPL-3.0 license. It isn't made by or affiliated with Discord. Modifying the Discord client is against Discord's Terms of Service; use it at your own risk.")
             );

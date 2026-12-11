@@ -1,4 +1,3 @@
-## Full screen fix
+## Full screen
 
-- Fixed: Discord's title bar stayed visible in full screen. It now hides, and slides down when you move the pointer to the top edge.
-- Release notes in this section show as a proper list.
+- iDiscord finds Discord's title bar in more layouts, so it hides in full screen.

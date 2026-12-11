@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.8
+- Finds Discord's title bar in more layouts for full screen. Developer mode shows full screen details on the About page.
+
 ## 0.5.7
 - Fixed: the title bar didn't hide in full screen when Discord's zoom level wasn't 100%. iDiscord now asks Discord's window directly.
 - Release notes show headings and bullet lists properly.
