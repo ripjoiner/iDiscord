@@ -483,7 +483,10 @@
         // No strip of its own: like the Mac dock, it floats over the bottom of the chat pane, and the
         // pane makes room underneath with its own (themed) background, so it blends with any theme.
         'html[data-idiscord-dock="on"] [data-idiscord-dock-host]{position:relative}',
-        'html[data-idiscord-dock="on"] [data-idiscord-dock-page]{padding-bottom:var(--idiscord-dock-space,76px)!important;box-sizing:border-box}',
+        // Nothing is reserved, so no strip of a different colour can appear: lists simply scroll under
+        // the dock, and only message boxes move up so the dock never covers what you type.
+        'html[data-idiscord-dock="on"] [data-idiscord-dock-page] :is(form[class^="form_"],form[class*=" form_"]){padding-bottom:calc(var(--idiscord-dock-space,76px) - 8px)!important}',
+        'html[data-idiscord-dock="on"] [data-idiscord-dock-pad]{padding-bottom:var(--idiscord-dock-space,76px)!important;box-sizing:border-box}',
         '#idiscord-dock{position:absolute;left:0;width:100%;bottom:var(--idiscord-dock-margin,8px);display:flex;justify-content:center;pointer-events:none;z-index:50}',
         '#idiscord-dock-bar{pointer-events:auto;display:flex;align-items:flex-end;height:var(--idiscord-dock-h,60px);box-sizing:border-box;padding:0 var(--idiscord-dock-pad,6px) var(--idiscord-dock-floor,10px);gap:var(--idiscord-dock-gap,6px);border-radius:22px;',
         'background:var(--idiscord-dock-tint,rgba(38,38,46,.32));-webkit-backdrop-filter:blur(14px) saturate(1.7);backdrop-filter:blur(14px) saturate(1.7);',
@@ -831,6 +834,7 @@
         var page = dockPage(host);
         if (page !== dock.page) {
             if (dock.page) dock.page.removeAttribute("data-idiscord-dock-page");
+        Array.prototype.forEach.call(document.querySelectorAll("[data-idiscord-dock-pad]"), function (n) { n.removeAttribute("data-idiscord-dock-pad"); });
             dock.page = page;
             if (dock.pageRO) dock.pageRO.disconnect();
             if (page && typeof ResizeObserver !== "undefined") {
@@ -840,6 +844,23 @@
         }
         if (page && !page.hasAttribute("data-idiscord-dock-page")) page.setAttribute("data-idiscord-dock-page", "");
         dockPlace();
+        try { dockPadScrollers(); } catch (_) {}
+    }
+    // Lists that reach the bottom of the chat pane get room at their end, so their last item can be
+    // scrolled above the dock.
+    function dockPadScrollers() {
+        if (!dock.page) return;
+        var pb = dock.page.getBoundingClientRect().bottom;
+        var list = dock.page.querySelectorAll(':is([class^="scroller_"],[class*=" scroller_"],[class*="Scroller_"])');
+        for (var i = 0; i < list.length; i++) {
+            var el = list[i];
+            if (el.closest("form")) continue;
+            var cs = getComputedStyle(el);
+            if (!/(auto|scroll)/.test(cs.overflowY)) continue;
+            var on = Math.abs(el.getBoundingClientRect().bottom - pb) <= 24;
+            if (on && !el.hasAttribute("data-idiscord-dock-pad")) el.setAttribute("data-idiscord-dock-pad", "");
+            else if (!on && el.hasAttribute("data-idiscord-dock-pad")) el.removeAttribute("data-idiscord-dock-pad");
+        }
     }
     // Centre the dock over the chat pane, so it never covers the channel list.
     function dockPlace() {
@@ -919,7 +940,11 @@
         // Keep it in place (Discord sometimes rebuilds its layout) and up to date.
         var pending = false;
         function soon() { if (pending) return; pending = true; setTimeout(function () { pending = false; if (dock.on) { dockMount(); dockRender(); } }, 50); }
-        dock.mo = new MutationObserver(function () { if (dock.on && (!dock.host || !dock.host.isConnected || dock.root.parentNode !== dock.host)) soon(); });
+        dock.mo = new MutationObserver(function () {
+            if (!dock.on) return;
+            if (!dock.host || !dock.host.isConnected || dock.root.parentNode !== dock.host) soon();
+            else if (!dock.padT) dock.padT = setTimeout(function () { dock.padT = 0; try { dockPadScrollers(); } catch (_) {} }, 300);
+        });
         dock.mo.observe(document.body, { childList: true, subtree: true });
         dock.watch = setInterval(function () { if (!dock.on) return; dockSizeVars(); if (!dock.style.isConnected) document.head.appendChild(dock.style); dockMount(); if (!dock.unsub.length) dockSubscribe(soon); dockRender(); }, 2000);
         dock.onResize = function () { if (dock.on) dockFit(dock.items.size + 1); };
@@ -950,6 +975,7 @@
         if (dock.root) dock.root.remove();
         if (dock.host) dock.host.removeAttribute("data-idiscord-dock-host");
         if (dock.page) dock.page.removeAttribute("data-idiscord-dock-page");
+        Array.prototype.forEach.call(document.querySelectorAll("[data-idiscord-dock-pad]"), function (n) { n.removeAttribute("data-idiscord-dock-pad"); });
         if (dock.pageRO) dock.pageRO.disconnect();
         dock.host = dock.page = dock.pageRO = null; dock.placed = null;
         if (dock.style) dock.style.remove();

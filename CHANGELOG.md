@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.10
+- Fixed: a dark band behind the dock on pages like Friends. The dock no longer reserves a strip; it floats over each page, message boxes move up so it never covers them, and lists get room at their end.
+
 ## 0.5.9
 - Full screen: the space Discord kept for its hidden title bar is given back to the app.
 
