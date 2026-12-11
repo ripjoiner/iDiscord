@@ -92,6 +92,7 @@
         reduceTransparency: false,
         notch: true,                 // MacBook-style notch with quick DMs, in full screen
         startupScreen: true,         // a Mac-style lock screen each time Discord starts
+        smoothStartup: true,         // without the lock screen: Discord fades in once it's drawn
         fullScreen: true,            // open Discord in full screen (F11 switches)
         // Performance (see "Performance" below)
         perfMode: "auto",            // auto | quality | balanced | light
@@ -838,7 +839,87 @@
     // The notch belongs to full screen, where the top edge is free; in a window it would sit on
     // Discord's title bar.
     function applyNotch(s) {
+        if (!ready.done) { if (!notch.queued) { notch.queued = true; whenReady(function () { applyNotch(store.all()); }); } return; }
         try { if (s.enabled && s.notch && isFullScreen()) startNotch(); else stopNotch(); } catch (e) { fail("notch", e); }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Discord ready
+    // ---------------------------------------------------------------------------------------
+    // Discord builds its window in bursts for a second or two after it appears. "Ready" is when
+    // its main parts are on screen and the page has stopped changing much for a moment. iDiscord's
+    // own extras wait for it, so they don't compete with Discord while it is still drawing.
+    var ready = { done: false, queue: [], t0: Date.now() };
+    function whenReady(fn) { if (ready.done) { try { fn(); } catch (e) { fail("whenReady", e); } } else ready.queue.push(fn); }
+    function markReady(why) {
+        if (ready.done) return;
+        ready.done = true;
+        if (ready.mo && ready.mo.disconnect) ready.mo.disconnect();
+        clearTimeout(ready.cap); clearInterval(ready.tick);
+        log("startup: Discord ready after " + (Date.now() - ready.t0) + " ms (" + why + ")");
+        var q = ready.queue; ready.queue = [];
+        q.forEach(function (fn) { try { fn(); } catch (e) { fail("whenReady", e); } });
+    }
+    function readyLayout() {
+        var has = function (sel) { return !!document.querySelector(sel); };
+        var main = has(':is([class^="sidebar_"],[class*=" sidebar_"])') && has(':is([class^="page_"],[class*=" page_"],[class^="chat_"],[class*=" chat_"])');
+        var guilds = has(':is(nav[class^="guilds_"],nav[class*=" guilds_"],[data-list-item-id="guildsnav___home"])');
+        return main && guilds;
+    }
+    function watchReady() {
+        if (ready.done || ready.mo || typeof MutationObserver === "undefined" || !document.body) return;
+        // Count nodes added in 150 ms slices. A live Discord never goes completely still (presence,
+        // typing), so "settled" means the big bursts are over and only a trickle is left.
+        var slices = [0, 0, 0], start = Date.now(), layoutAt = 0;
+        ready.mo = new MutationObserver(function (list) {
+            for (var i = 0; i < list.length; i++) slices[slices.length - 1] += list[i].addedNodes.length;
+        });
+        ready.mo.observe(document.body, { childList: true, subtree: true });
+        ready.tick = setInterval(function () {
+            if (ready.done) { clearInterval(ready.tick); return; }
+            var recent = slices[0] + slices[1] + slices[2];
+            slices.shift(); slices.push(0);
+            var quiet = recent < 25, now = Date.now();
+            if (readyLayout()) {
+                if (!layoutAt) layoutAt = now;
+                if (quiet && now - layoutAt >= 300) markReady("settled");
+                else if (now - layoutAt > 3000) markReady("settled enough");
+            } else if (quiet && now - start > 4000 && document.querySelectorAll("#app-mount *").length > 40) {
+                markReady("other screen"); // e.g. the login page, which has no channel list
+            }
+        }, 150);
+        if (ready.tick && ready.tick.unref) ready.tick.unref();
+        // Never hold things back for long, even if Discord is slow to connect.
+        ready.cap = setTimeout(function () { markReady("time limit"); }, 12000);
+        if (ready.cap && ready.cap.unref) ready.cap.unref();
+    }
+
+    // Smooth startup without the startup screen: Discord fades in once it's ready, instead of
+    // appearing half drawn.
+    var FADE_CSS = [
+        'html[data-idiscord-loading] #app-mount{opacity:0!important}',
+        'html[data-idiscord-loading-out] #app-mount{opacity:1;transition:opacity .35s ease}',
+        '#idiscord-loading{position:fixed;inset:0;z-index:2147482999;display:flex;align-items:center;justify-content:center;background:var(--ig-wallpaper,#111214);transition:opacity .35s ease;pointer-events:none}',
+        '#idiscord-loading i{width:26px;height:26px;border-radius:50%;border:2.5px solid rgba(255,255,255,.14);border-top-color:rgba(255,255,255,.7);animation:idlSpin .9s linear infinite;opacity:0;animation-delay:.6s;animation-fill-mode:forwards}',
+        '@keyframes idlSpin{from{opacity:1}to{opacity:1;transform:rotate(360deg)}}'
+    ].join("\n");
+    function smoothStartup() {
+        if (typeof document === "undefined" || !document.body) return;
+        var s = store.all();
+        if (!s.enabled || !s.smoothStartup || startup.el) return;
+        var style = document.createElement("style"); style.id = "idiscord-loading-style"; style.textContent = FADE_CSS;
+        document.head.appendChild(style);
+        var cover = document.createElement("div"); cover.id = "idiscord-loading"; cover.setAttribute("aria-hidden", "true");
+        cover.appendChild(document.createElement("i"));
+        document.body.appendChild(cover);
+        var root = document.documentElement;
+        root.setAttribute("data-idiscord-loading", "");
+        whenReady(function () {
+            root.setAttribute("data-idiscord-loading-out", "");
+            root.removeAttribute("data-idiscord-loading");
+            cover.style.opacity = "0";
+            setTimeout(function () { cover.remove(); style.remove(); root.removeAttribute("data-idiscord-loading-out"); }, 450);
+        });
     }
 
     // ---------------------------------------------------------------------------------------
@@ -934,7 +1015,7 @@
         el.innerHTML = '<div class="ids-bg"></div><div class="ids-veil"></div>' +
             '<div class="ids-top"><div class="ids-date"></div><div class="ids-time"></div></div>' +
             '<div class="ids-hello"><svg viewBox="0 0 900 220" aria-hidden="true"><text class="ids-word" x="450" y="150" text-anchor="middle"></text></svg></div>' +
-            '<div class="ids-foot"><div class="ids-av"></div><div class="ids-name"></div><div class="ids-hint">Press Space to continue</div></div>';
+            '<div class="ids-foot"><div class="ids-av"></div><div class="ids-name"></div><div class="ids-hint">Getting things ready</div></div>';
         document.body.appendChild(el);
         document.documentElement.setAttribute("data-idiscord-startup", "");
         startup = { el: el, style: style, i: 0, time: el.querySelector(".ids-time"), date: el.querySelector(".ids-date"),
@@ -943,6 +1024,14 @@
         startup.clockT = setInterval(function () { startupClock(); startupAccount(); }, 1000);
         startupAccount();
         startupWord();
+        startup.hint = el.querySelector(".ids-hint");
+        // Discord finishes drawing behind the lock screen; unlocking before then waits for it.
+        whenReady(function () {
+            if (!startup.el) return;
+            startup.hint.textContent = "Press Space to continue";
+            startup.ready = true;
+            if (startup.wantUnlock) hideStartup();
+        });
         startup.key = function (e) {
             if (e.key === " " || e.key === "Enter" || e.code === "Space") { e.preventDefault(); e.stopPropagation(); hideStartup(); }
             else if (e.key !== "Tab") { e.stopPropagation(); }
@@ -953,6 +1042,7 @@
     }
     function hideStartup() {
         if (!startup.el || startup.leaving) return;
+        if (!startup.ready && !startup.preview) { startup.wantUnlock = true; startup.hint.textContent = "Almost ready"; return; }
         startup.leaving = true;
         var el = startup.el, root = document.documentElement;
         clearInterval(startup.clockT); clearTimeout(startup.wordT);
@@ -1228,7 +1318,7 @@
             var s = store.all();
             applyPerformance(s);
             applyNotch(s);
-            try { startPanelAlign(); } catch (_) {}
+            whenReady(function () { try { startPanelAlign(); } catch (_) {} });
             try { startFullScreenBar(); fsUpdate(); } catch (e) { fail("fullScreenBar", e); }
             var level = perfLevel();
             var theme = null;
@@ -1264,7 +1354,7 @@
             if (style.parentNode !== document.head || document.head.lastElementChild !== style) document.head.appendChild(style);
             keepStyleLast(style);
             // Liquid glass: Glass themes at the Quality level, with Refraction on.
-            if (refraction && theme && /glass/i.test(theme.id || "")) startLiquid(); else stopLiquid();
+            if (refraction && theme && /glass/i.test(theme.id || "")) whenReady(function () { var t = store.all(); if (t.refraction && perfLevel() === "quality") startLiquid(); }); else stopLiquid();
             diag("theme", "applied theme '" + theme.id + "', wallpaper=" + (s.wallpaper || "dusk") + ", refraction=" + !!s.refraction);
         } catch (e) {
             fail("applyAppearance", e);
@@ -1548,21 +1638,55 @@
     // ---------------------------------------------------------------------------------------
     // Discord's data stores (Flux). Found by name, cached.
     // ---------------------------------------------------------------------------------------
+    // One index of every store, built as Discord loads its code: each module is looked at once,
+    // instead of scanning all of Discord's ~10,000 modules again for each store name. That repeated
+    // scanning used to block the page while Discord was still drawing itself at startup.
     var storeCache = {};
-    var storeMiss = {}; // name -> time of last failed search; a full scan is expensive, so don't repeat it every render
+    var storeSeen = new WeakMap(); // module cache -> { id: true } already looked at
+    var storeLastFull = 0;         // last full rescan, for stores still missing
+    function indexModule(e) {
+        if (!e || typeof e !== "object") return;
+        try {
+            if (typeof e.getName === "function" && typeof e.addChangeListener === "function") {
+                var n = e.getName();
+                if (typeof n === "string" && n && !storeCache[n]) storeCache[n] = e;
+            }
+        } catch (_) {}
+    }
+    function indexStores(full) {
+        var caches = moduleCaches();
+        for (var k = 0; k < caches.length; k++) {
+            var cache = caches[k];
+            var seen = storeSeen.get(cache);
+            if (!seen || full) { seen = {}; storeSeen.set(cache, seen); }
+            for (var id in cache) {
+                if (seen[id]) continue;
+                var mod = cache[id];
+                var e = mod && mod.exports;
+                if (!e) continue; // not run yet: look again next time
+                seen[id] = true;
+                try {
+                    indexModule(e);
+                    if (e.default) indexModule(e.default);
+                    if (typeof e === "object") for (var key in e) { try { var v = e[key]; if (v && typeof v === "object") indexModule(v); } catch (_) {} }
+                } catch (_) {}
+            }
+        }
+    }
     function findStore(name) {
         if (storeCache[name]) return storeCache[name];
-        if (storeMiss[name] && Date.now() - storeMiss[name] < 5000) return null;
-        var found = findExports(function (e) {
-            return typeof e === "object" && typeof e.getName === "function" &&
-                typeof e.addChangeListener === "function" && e.getName() === name;
-        }, true);
-        if (found) storeCache[name] = found;
-        else {
-            storeMiss[name] = Date.now();
+        indexStores(false);
+        if (storeCache[name]) return storeCache[name];
+        // Rarely a module is seen before its exports are filled in: look everything over again,
+        // at most once every few seconds, whichever stores are missing.
+        var now = Date.now();
+        if (now - storeLastFull > 5000) {
+            storeLastFull = now;
+            indexStores(true);
+            if (storeCache[name]) return storeCache[name];
             diag("store:" + name, "store " + name + " not found (yet)");
         }
-        return found;
+        return null;
     }
 
     // React hook: re-render when any of the stores change AND the value actually differs.
@@ -2860,7 +2984,7 @@
                 h(Row, {
                     title: "Preview",
                     description: "Show the startup screen now.",
-                    control: h(Button, { onClick: function () { showStartup(); } }, "Show")
+                    control: h(Button, { onClick: function () { showStartup(); if (startup.el) startup.preview = true; } }, "Show")
                 })),
 
                 h(Heading, null, "Notch"),
@@ -3791,6 +3915,7 @@
         _guildModel: function () { return guildModel(); },
         _notch: function () { return notch; },
         _startup: { show: function () { showStartup(); }, hide: function () { hideStartup(); } },
+        _markReady: function (why) { markReady(why || "test"); },
         _liquid: function () { return liquid; },
         definePlugin: definePlugin,
         _beginCommunity: beginCommunity,
@@ -3814,6 +3939,8 @@
     installNetwork();
     onDomReady(function () {
         try { showStartup(); } catch (e) { fail("startup", e); }
+        try { smoothStartup(); } catch (e) { fail("smoothStartup", e); }
+        try { watchReady(); } catch (e) { fail("watchReady", e); }
         setStyle("core", coreCss);
         applyAppearance();
     });

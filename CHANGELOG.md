@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.3
+- Smoother startup. iDiscord finds Discord's data stores with one index built as Discord loads, instead of scanning all of Discord's code for each one, which used to stall the page while Discord was drawing.
+- iDiscord's own extras (the notch, liquid glass lenses, panel alignment) wait until Discord has finished drawing.
+- The startup screen shows "Getting things ready" until Discord is fully drawn, then "Press Space to continue", so you unlock into a finished Discord. With the startup screen off, Discord fades in once it's drawn instead of appearing in pieces.
+
 ## 0.8.2
 - Fixed: the launcher saw every Discord as not installed and couldn't install. It now reads Discord's files correctly.
 

@@ -93,6 +93,8 @@ mod.store.set("reduceMotion", true);
 assert.strictEqual(html.attrs["data-idiscord-motion"], "reduced");
 mod.store.set("reduceMotion", false);
 mod.store.set("perfMode", "quality");
+assert.strictEqual(html.attrs["data-idiscord-liquid"], undefined, "liquid glass waits until Discord has finished drawing");
+mod._markReady("test");
 assert.strictEqual(html.attrs["data-idiscord-liquid"], "on", "liquid glass on at Quality");
 assert.ok(document.getElementById("idiscord-lenses"), "lens filter container injected");
 mod.store.set("perfMode", "balanced");

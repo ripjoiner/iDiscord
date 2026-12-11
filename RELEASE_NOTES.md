@@ -1,3 +1,5 @@
-## Launcher fix
+## Smoother startup
 
-- Fixed: the launcher couldn't see your Discord apps, so installing and updating did nothing. Download the new iDiscord-Launcher.exe from this release.
+- Discord no longer appears half drawn. With the startup screen on, it says "Getting things ready" until Discord has finished drawing, then "Press Space to continue". With it off, Discord fades in once it's ready.
+- iDiscord does far less work while Discord starts, so Discord draws faster.
+- The notch, liquid glass and other extras start once Discord is ready, instead of competing with it.
