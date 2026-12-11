@@ -71,7 +71,12 @@ jobs:
           url=$(grep -o 'https://[a-z0-9.-]*workers\.dev' deploy.log | head -1)
           echo "Server address: $url"
           echo "### iCord Profiles server: $url" >> "$GITHUB_STEP_SUMMARY"
-          curl -fsS "$url/config" > /dev/null && echo "Server answers."
+          # A brand-new workers.dev address can take a few minutes to get its certificate.
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            if curl -fsS "$url/config" > /dev/null 2>&1; then echo "Server answers."; exit 0; fi
+            sleep 20
+          done
+          echo "::warning::Deployed, but $url didn't answer yet. New addresses can take a few minutes."
         env:
           CID: ${{ secrets.DISCORD_CLIENT_ID }}
           CSECRET: ${{ secrets.DISCORD_CLIENT_SECRET }}

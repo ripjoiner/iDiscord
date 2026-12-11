@@ -272,7 +272,7 @@ function readThemes() {
 
 // ---- iCord Profiles ---------------------------------------------------------------------------
 // Talks to the iCord Profiles server (server/icord-profiles), and nowhere else.
-const PROFILES_SERVER = process.env.IDISCORD_TEST_PROFILES_SERVER || "";
+const PROFILES_SERVER = process.env.IDISCORD_TEST_PROFILES_SERVER || "https://icord-profiles.ripjoiner.workers.dev";
 const SIGNIN_PORT = Number(process.env.IDISCORD_TEST_SIGNIN_PORT) || 53134;   // must match the server's REDIRECT_URI
 const PROFILE_PATHS = /^\/(config|auth\/token|me|members|profile\/\d{15,21}|image\/\d{15,21}\/[0-9a-f]{64})$/;
 
