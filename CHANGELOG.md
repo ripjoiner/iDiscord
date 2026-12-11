@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+- The dock hides and shows itself, like the Mac's "Automatically hide and show the Dock". It rests below the bottom edge, so the message box stays where Discord puts it; move the pointer to the bottom of the screen to bring it up. A mention pops it up for a moment and bounces the server.
+- Turn it off in Appearance > Dock to keep the dock always visible.
+
 ## 0.5.10
 - Fixed: a dark band behind the dock on pages like Friends. The dock no longer reserves a strip; it floats over each page, message boxes move up so it never covers them, and lists get room at their end.
 

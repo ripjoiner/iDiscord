@@ -92,6 +92,7 @@
         reduceTransparency: false,
         dock: true,                  // macOS-style dock at the bottom instead of the server column
         dockMagnify: true,           // icons grow under the pointer
+        dockAutoHide: true,          // dock waits below the bottom edge until the pointer reaches it
         fullScreen: true,            // open Discord in full screen (F11 switches)
         // Performance (see "Performance" below)
         perfMode: "auto",            // auto | quality | balanced | light
@@ -485,9 +486,13 @@
         'html[data-idiscord-dock="on"] [data-idiscord-dock-host]{position:relative}',
         // Nothing is reserved, so no strip of a different colour can appear: lists simply scroll under
         // the dock, and only message boxes move up so the dock never covers what you type.
-        'html[data-idiscord-dock="on"] [data-idiscord-dock-page] :is(form[class^="form_"],form[class*=" form_"]){padding-bottom:calc(var(--idiscord-dock-space,76px) - 8px)!important}',
-        'html[data-idiscord-dock="on"] [data-idiscord-dock-pad]{padding-bottom:var(--idiscord-dock-space,76px)!important;box-sizing:border-box}',
+        'html[data-idiscord-dock="on"]:not([data-idiscord-dock-auto]) [data-idiscord-dock-page] :is(form[class^="form_"],form[class*=" form_"]){padding-bottom:calc(var(--idiscord-dock-space,76px) - 8px)!important}',
+        'html[data-idiscord-dock="on"]:not([data-idiscord-dock-auto]) [data-idiscord-dock-pad]{padding-bottom:var(--idiscord-dock-space,76px)!important;box-sizing:border-box}',
         '#idiscord-dock{position:absolute;left:0;width:100%;bottom:var(--idiscord-dock-margin,8px);display:flex;justify-content:center;pointer-events:none;z-index:50}',
+        // Auto-hide: the dock rests below the bottom edge and slides up when the pointer reaches it.
+        'html[data-idiscord-dock-auto] #idiscord-dock{transform:translateY(calc(100% + 40px));transition:transform .32s cubic-bezier(.32,.72,0,1)}',
+        'html[data-idiscord-dock-auto] #idiscord-dock[data-shown]{transform:none;transition-duration:.26s}',
+        'html[data-idiscord-dock-auto] #idiscord-dock:not([data-shown]) #idiscord-dock-bar{pointer-events:none}',
         '#idiscord-dock-bar{pointer-events:auto;display:flex;align-items:flex-end;height:var(--idiscord-dock-h,60px);box-sizing:border-box;padding:0 var(--idiscord-dock-pad,6px) var(--idiscord-dock-floor,10px);gap:var(--idiscord-dock-gap,6px);border-radius:22px;',
         'background:var(--idiscord-dock-tint,rgba(38,38,46,.32));-webkit-backdrop-filter:blur(14px) saturate(1.7);backdrop-filter:blur(14px) saturate(1.7);',
         'box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),inset 0 1px 0 rgba(255,255,255,.1),0 10px 30px rgba(0,0,0,.28)}',
@@ -598,7 +603,10 @@
             else rec.el.removeAttribute("data-mentions");
             // A new mention on a server you're not in: one bounce, like an app asking for attention.
             var before = dock.lastMentions[it.id] || 0;
-            if (it.mentions > before && !it.selected && dock.rendered) dockBounce(rec);
+            if (it.mentions > before && !it.selected && dock.rendered) {
+                if (dockAuto() && dock.root && !dock.root.hasAttribute("data-shown")) dockShow(2600);
+                dockBounce(rec);
+            }
             dock.lastMentions[it.id] = it.mentions;
             if (it.selected) newSelected = it.type === "folder" ? it.guilds.filter(function (x) { return x.selected; })[0].id : it.id;
             order.push(rec.el);
@@ -823,6 +831,38 @@
         }
         return best;
     }
+    // ---- auto-hide
+    function dockAuto() { return !!store.all().dockAutoHide; }
+    function dockShow(ms) {
+        if (!dock.root) return;
+        clearTimeout(dock.hideT);
+        dock.root.setAttribute("data-shown", "");
+        if (ms) dock.hideT = setTimeout(dockMaybeHide, ms);
+    }
+    function dockMaybeHide() {
+        if (!dock.root || !dockAuto()) return;
+        if (dock.stack || dock.over) { dock.hideT = setTimeout(dockMaybeHide, 400); return; }
+        dock.root.removeAttribute("data-shown");
+        dock.mouseX = null; dockKick();
+    }
+    function dockAutoMove(e) {
+        if (!dock.on || !dockAuto() || !dock.root) return;
+        var shown = dock.root.hasAttribute("data-shown");
+        var area = (dock.page || dock.host);
+        var r = area ? area.getBoundingClientRect() : { left: 0, right: window.innerWidth };
+        // The bottom edge of the window, under the chat: like reaching the edge of the screen on a Mac.
+        if (!shown && e.clientY >= window.innerHeight - 4 && e.clientX >= r.left && e.clientX <= r.right) { dockShow(); return; }
+        if (shown && !dock.over && !dock.stack) {
+            clearTimeout(dock.hideT);
+            dock.hideT = setTimeout(dockMaybeHide, 450);
+        }
+    }
+    function dockAutoApply() {
+        var root = document.documentElement;
+        if (dock.on && dockAuto()) root.setAttribute("data-idiscord-dock-auto", "");
+        else { root.removeAttribute("data-idiscord-dock-auto"); if (dock.root) dock.root.removeAttribute("data-shown"); }
+    }
+
     function dockMount() {
         if (!dock.root) return;
         var host = dockHost();
@@ -931,6 +971,11 @@
 
         dock.bar.addEventListener("mousemove", function (e) { dock.mouseX = e.clientX; dockKick(); });
         dock.bar.addEventListener("mouseleave", function () { dock.mouseX = null; dockKick(); });
+        dock.root.addEventListener("mouseenter", function () { dock.over = true; clearTimeout(dock.hideT); });
+        dock.root.addEventListener("mouseleave", function () { dock.over = false; if (dockAuto()) { clearTimeout(dock.hideT); dock.hideT = setTimeout(dockMaybeHide, 450); } });
+        dock.onMove = function (e) { dockAutoMove(e); };
+        document.addEventListener("mousemove", dock.onMove, true);
+        dockAutoApply();
 
         root.setAttribute("data-idiscord-dock", "on");
         dockMount();
@@ -967,6 +1012,9 @@
         clearInterval(dock.watch);
         if (dock.mo) dock.mo.disconnect();
         if (dock.onResize) window.removeEventListener("resize", dock.onResize);
+        if (dock.onMove) document.removeEventListener("mousemove", dock.onMove, true);
+        clearTimeout(dock.hideT);
+        document.documentElement.removeAttribute("data-idiscord-dock-auto");
         if (dock.raf) cancelAnimationFrame(dock.raf);
         dock.raf = 0;
         dockStackClose();
@@ -986,7 +1034,7 @@
         dock.vars = null;
     }
     function applyDock(s) {
-        try { if (s.enabled && s.dock) startDock(); else stopDock(); } catch (e) { fail("dock", e); }
+        try { if (s.enabled && s.dock) { startDock(); dockAutoApply(); } else stopDock(); } catch (e) { fail("dock", e); }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -2844,6 +2892,11 @@
                     title: "Dock",
                     description: "Discord and your servers sit in a dock along the bottom, like the Mac. Replaces the server column.",
                     control: h(Toggle, { checked: settings.dock, onChange: function (v) { update("dock", v); } })
+                }),
+                h(Row, {
+                    title: "Automatically hide and show the dock",
+                    description: "The dock waits below the bottom edge. Move the pointer to the bottom of the screen to bring it up.",
+                    control: h(Toggle, { checked: settings.dockAutoHide, onChange: function (v) { update("dockAutoHide", v); } })
                 }),
                 h(Row, {
                     title: "Magnification",
