@@ -1,6 +1,6 @@
 {
   "name": "idiscord",
-  "version": "0.9.6",
+  "version": "0.9.7",
   "private": true,
   "description": "A calmer, faster Discord for Windows: Liquid Glass themes, about 200 plugins and performance controls.",
   "scripts": {

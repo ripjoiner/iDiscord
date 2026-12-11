@@ -90,10 +90,10 @@
         wallpaper: "dusk",
         refraction: true,
         reduceTransparency: false,
-        notch: true,                 // MacBook-style notch with quick DMs, in full screen
+        notch: true,                 // MacBook-style notch with quick DMs (full screen and windowed)
         startupScreen: true,         // a Mac-style lock screen each time Discord starts
         smoothStartup: true,         // without the lock screen: Discord fades in once it's drawn
-        fullScreen: true,            // open Discord in full screen (F11 switches)
+        fullScreen: false,           // open Discord in full screen (F11 switches); off unless you turn it on
         // Performance (see "Performance" below)
         perfMode: "auto",            // auto | quality | balanced | light
         pauseInBackground: true,     // stop animations while Discord isn't the active window
@@ -117,6 +117,9 @@
                     fail("getSettings", e);
                 }
                 cache = Object.assign({}, DEFAULTS, saved);
+                // Full screen used to be on for everyone. It's now only on if you turned it on
+                // yourself (fullScreenChoice is saved when you flip the switch).
+                if (saved.fullScreenChoice !== true) cache.fullScreen = false;
             }
             return cache;
         },
@@ -547,6 +550,10 @@
         '.idn-shape::after{right:-10px;background:radial-gradient(circle at 100% 100%,transparent 9.5px,#000 10px)}',
         '.idn-clip{position:absolute;inset:0;overflow:hidden;border-radius:inherit}',
         '#idiscord-notch[data-mode="live"] .idn-shape{width:300px}',
+        // In a normal window: as tall as Discord's title bar.
+        '#idiscord-notch[data-window="windowed"][data-mode="rest"] .idn-shape,#idiscord-notch[data-window="windowed"][data-mode="live"] .idn-shape{height:var(--idn-h,32px)}',
+        '#idiscord-notch[data-window="windowed"] .idn-live{height:var(--idn-h,32px)}',
+        '[data-idiscord-under-notch]{visibility:hidden!important}',
         '#idiscord-notch[data-mode="peek"] .idn-shape{width:440px;height:64px;border-radius:0 0 24px 24px;box-shadow:0 10px 28px rgba(0,0,0,.35)}',
         '#idiscord-notch[data-mode="open"] .idn-shape{width:480px;border-radius:0 0 28px 28px;cursor:default;box-shadow:0 18px 50px rgba(0,0,0,.5)}',
         '.idn-part{position:absolute;left:0;right:0;top:0;opacity:0;pointer-events:none;transition:opacity .18s}',
@@ -1162,7 +1169,42 @@
     // Discord's title bar.
     function applyNotch(s) {
         if (!ready.done) { if (!notch.queued) { notch.queued = true; whenReady(function () { applyNotch(store.all()); }); } return; }
-        try { if (s.enabled && s.notch && isFullScreen()) startNotch(); else stopNotch(); } catch (e) { fail("notch", e); }
+        try {
+            if (s.enabled && s.notch) { startNotch(); notchFit(); } else { stopNotch(); notchFit(); }
+        } catch (e) { fail("notch", e); }
+    }
+
+    // In a normal window the notch sits in Discord's title bar, the same height as the bar, and the
+    // title text it covers is hidden. In full screen the bar is hidden, so neither applies.
+    var notchFitT = null;
+    if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("resize", function () {
+        clearTimeout(notchFitT); notchFitT = setTimeout(function () { try { notchFit(); } catch (_) {} }, 150);
+    });
+    function notchFit() {
+        var marked = document.querySelectorAll("[data-idiscord-under-notch]");
+        for (var i = 0; i < marked.length; i++) marked[i].removeAttribute("data-idiscord-under-notch");
+        if (!notch.on || !notch.root) return;
+        var full = isFullScreen();
+        notch.root.setAttribute("data-window", full ? "full" : "windowed");
+        if (full) { notch.root.style.removeProperty("--idn-h"); return; }
+        var bar = findTitleBar();
+        if (!bar) { notch.root.style.removeProperty("--idn-h"); return; }
+        var br = bar.getBoundingClientRect();
+        var h = Math.max(24, Math.min(36, Math.round(br.height) || 32));
+        notch.root.style.setProperty("--idn-h", h + "px");
+        // What the notch (rest size) covers: Discord's centered title.
+        var cx = window.innerWidth / 2, half = 93 + 12;
+        var walk = function (el, depth) {
+            for (var k = el.firstElementChild; k; k = k.nextElementSibling) {
+                var r = k.getBoundingClientRect();
+                if (!r.width || !r.height) continue;
+                if (r.right < cx - half || r.left > cx + half) continue;          // not under the notch
+                if (r.width < window.innerWidth * 0.6) {
+                    if (!k.querySelector('[aria-label="Minimize"],[aria-label="Minimise"],[aria-label="Maximize"],[aria-label="Maximise"],[aria-label="Close"]')) k.setAttribute("data-idiscord-under-notch", "");
+                } else if (depth < 3) walk(k, depth + 1);                          // a wide wrapper: look inside
+            }
+        };
+        walk(bar, 0);
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1431,7 +1473,8 @@
     }
     function fsUpdate() {
         var root = document.documentElement;
-        var want = !!store.all().fullScreen && isFullScreen();
+        // Hide Discord's title bar whenever the window is in full screen (F11 or the setting).
+        var want = isFullScreen();
         if (want) {
             if (!fsBar.style) { fsBar.style = document.createElement("style"); fsBar.style.id = "idiscord-fullscreen-style"; fsBar.style.textContent = FS_CSS; }
             if (!fsBar.style.isConnected) document.head.appendChild(fsBar.style);
@@ -3261,8 +3304,9 @@
                 h(Heading, null, "Window"),
                 h(Group, null, h(Row, {
                     title: "Open in full screen",
-                    description: "Discord fills the whole screen when it starts, and its title bar slides down when you move the pointer to the top edge, either side of the notch. Press F11 to switch at any time.",
+                    description: "Off unless you turn it on. Discord fills the whole screen when it starts, and its title bar slides down when you move the pointer to the top edge, either side of the notch. F11 switches full screen any time.",
                     control: h(Toggle, { checked: settings.fullScreen, onChange: function (v) {
+                        store.set("fullScreenChoice", true);
                         update("fullScreen", v);
                         try { if (native && native.setFullScreen) native.setFullScreen(v); } catch (_) {}
                     } })
@@ -3283,7 +3327,7 @@
                 h(Heading, null, "Notch"),
                 h(Group, null, h(Row, {
                     title: "Notch",
-                    description: "A notch at the top of the screen in full screen, like a MacBook. It shows who's typing to you and new direct messages; click it for quick replies and servers.",
+                    description: "A notch at the top of the window, like a MacBook. It shows who's typing to you and new direct messages; click it for quick replies and servers.",
                     control: h(Toggle, { checked: settings.notch, onChange: function (v) { update("notch", v); } })
                 })),
 

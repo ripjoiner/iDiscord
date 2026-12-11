@@ -1,5 +1,4 @@
-## Mac launcher fix
+## Notch everywhere, full screen optional
 
-- The Mac launcher now finds Discord's newer Mac app, which keeps its real files in your Library folder instead of in Applications. Before, it wrongly showed Discord as installed and up to date.
-- If macOS blocks the launcher from Discord's folder, it now says so: turn on Full Disk Access for iDiscord Launcher in System Settings > Privacy & Security.
-- After Discord updates on a Mac, open the launcher and click Repair.
+- Discord now opens as a normal window. To open in full screen again, turn on Appearance > Open in full screen. F11 still switches any time.
+- The notch now shows in a normal window too. It sits in Discord's title bar, at the same height as the bar.

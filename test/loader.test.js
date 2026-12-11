@@ -1,6 +1,10 @@
 const assert = require("assert");
 const path = require("path");
-process.env.APPDATA = path.join(require("os").tmpdir(), "mdm-test-appdata-loader");
+const fs = require("fs");
+const OPT_IN = process.env.LOADER_FS_OPTIN === "1";
+process.env.APPDATA = path.join(require("os").tmpdir(), "mdm-test-appdata-loader" + (OPT_IN ? "-fs" : ""));
+fs.mkdirSync(path.join(process.env.APPDATA, "iDiscord"), { recursive: true });
+fs.writeFileSync(path.join(process.env.APPDATA, "iDiscord", "settings.json"), JSON.stringify(OPT_IN ? { fullScreen: true, fullScreenChoice: true } : { fullScreen: true }));
 require("../src/loader/loader.js");
 
 const electron = require("electron");
@@ -19,21 +23,30 @@ assert.strictEqual(other.options.webPreferences.sandbox, true);
 const bare = new BrowserWindow({});
 assert.deepStrictEqual(bare.options, {});
 
-// Full screen: the main window goes full screen the first time it's shown; F11 switches it.
+// Full screen is off unless you turned it on yourself (an old saved "fullScreen: true" from when
+// it was on for everyone doesn't count). F11 switches it either way.
 const main = new BrowserWindow({ title: "Discord", minWidth: 940, webPreferences: { preload: "/orig/preload.js" } });
 assert.strictEqual(main.options.fullscreenable, true, "full screen allowed on the main window");
 assert.strictEqual(main.isFullScreen(), false);
 main.emit("show");
-assert.strictEqual(main.isFullScreen(), true, "main window opens in full screen");
+if (OPT_IN) {
+    assert.strictEqual(main.isFullScreen(), true, "opted in: main window opens in full screen");
+    let prevented = false;
+    main._input.forEach(fn => fn({ preventDefault() { prevented = true; } }, { type: "keyDown", key: "F11" }));
+    assert.strictEqual(main.isFullScreen(), false, "F11 leaves full screen");
+    assert.ok(prevented);
+    console.log("loader (full screen opted in): OK");
+    process.exit(0);
+}
+assert.strictEqual(main.isFullScreen(), false, "not opted in: stays a normal window");
 let prevented = false;
 main._input.forEach(fn => fn({ preventDefault() { prevented = true; } }, { type: "keyDown", key: "F11" }));
-assert.strictEqual(main.isFullScreen(), false, "F11 leaves full screen");
+assert.strictEqual(main.isFullScreen(), true, "F11 enters full screen");
 assert.ok(prevented);
 main._input.forEach(fn => fn({ preventDefault() {} }, { type: "keyDown", key: "F11", control: true }));
-assert.strictEqual(main.isFullScreen(), false, "Ctrl+F11 is left alone");
-// Discord leaving full screen while starting is undone; after the user's own F11 it isn't.
-main.setFullScreen(true);
-assert.strictEqual(main.isFullScreen(), true);
+assert.strictEqual(main.isFullScreen(), true, "Ctrl+F11 is left alone");
+main._input.forEach(fn => fn({ preventDefault() {} }, { type: "keyDown", key: "F11" }));
+assert.strictEqual(main.isFullScreen(), false, "F11 again leaves it");
 const splash = new BrowserWindow({ title: "Discord Updater", width: 300, webPreferences: { preload: "/s.js" } });
 splash.emit("show");
 assert.strictEqual(splash.isFullScreen(), false, "small windows (splash) are never made full screen");
@@ -41,4 +54,6 @@ assert.strictEqual(splash.isFullScreen(), false, "small windows (splash) are nev
 assert.strictEqual(BrowserWindow.name, "BrowserWindow");
 assert.strictEqual(typeof BrowserWindow.getFocusedWindow, "function");
 assert.ok(electron.app && electron.contextBridge, "other electron exports preserved");
+const child = require("child_process").spawnSync(process.execPath, [__filename], { env: Object.assign({}, process.env, { LOADER_FS_OPTIN: "1" }), encoding: "utf8" });
+assert.strictEqual(child.status, 0, child.stdout + child.stderr);
 console.log("loader: OK");

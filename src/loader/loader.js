@@ -83,7 +83,8 @@ try {
             const isMain = (options.minWidth || options.width || 0) >= 500;
             if (isMain) {
                 try {
-                    if (perf.fullScreen !== false) {
+                    // Only if you turned "Open in full screen" on yourself (it used to be on for everyone).
+                    if (perf.fullScreen === true && perf.fullScreenChoice === true) {
                         // Discord may show its window before or after the page loads, so try at
                         // each point and do it once.
                         let done = false, userChoice = false, since = 0;

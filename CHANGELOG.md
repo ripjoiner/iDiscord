@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.7
+- Full screen is no longer forced: Discord opens as a normal window unless you turn on Appearance > Open in full screen. F11 still switches.
+- The notch now shows in a normal window too, sitting in Discord's title bar at the bar's height; the title it covers is hidden.
+
 ## 0.9.6
 - Mac launcher: works with Discord's newer Mac app, where /Applications/Discord.app is only a launcher and the real app is in ~/Library/Application Support/discord. It picks the newest version, and says so when macOS blocks access instead of showing Discord as installed.
 - Launcher says Mac instead of PC on a Mac.
