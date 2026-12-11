@@ -4,8 +4,7 @@
     "idonator": { "name": "iDonator", "description": "Supports iDiscord with a donation", "icon": "idonator.svg" }
   },
   "users": {
-  "536453904104161280": ["ideveloper", "idonator"]
-},
-  "users": {
-  "887814943687213066": ["ideveloper", "idonator"]
+    "536453904104161280": ["ideveloper", "idonator"],
+    "887814943687213066": ["ideveloper", "idonator"]
+  }
 }
