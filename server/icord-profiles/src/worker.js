@@ -10,6 +10,7 @@
 const REDIRECT_URI = "http://127.0.0.1:53134/callback"; // iDiscord's local sign-in page (see src/loader/preload.js)
 const DISCORD_API = "https://discord.com/api/v10";
 const TOKEN_DAYS = 180;
+const UA = "DiscordBot (https://github.com/ripjoiner/iDiscord, 1.0) iCordProfiles";
 const MAX_IMAGE = 1900000;          // characters of a data: URL (D1 rows are capped at 2 MB)
 const MAX_BODY = 4200000;
 const ID = /^\d{15,21}$/;
@@ -105,16 +106,23 @@ async function signIn(request, env) {
         grant_type: "authorization_code", code, redirect_uri: REDIRECT_URI
     });
     if (typeof body.verifier === "string" && /^[A-Za-z0-9_-]{43,128}$/.test(body.verifier)) form.set("code_verifier", body.verifier);
-    const tokenRes = await fetch(DISCORD_API + "/oauth2/token", { method: "POST", body: form, headers: { "content-type": "application/x-www-form-urlencoded" } });
-    if (!tokenRes.ok) fail(401, "Discord didn't accept the sign-in. Try again.");
+    const tokenRes = await fetch(DISCORD_API + "/oauth2/token", { method: "POST", body: form, headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": UA } });
+    if (!tokenRes.ok) {
+        // Say why (Discord's error code only, e.g. invalid_client); never the secret.
+        const text = await tokenRes.text().catch(() => "");
+        let why = "";
+        try { const e = JSON.parse(text); why = [e.error, e.error_description].filter(Boolean).join(": "); } catch (_) { why = text.slice(0, 120).replace(/<[^>]*>/g, " ").trim(); }
+        console.log("token exchange failed: " + tokenRes.status + " " + why);
+        fail(401, "Discord didn't accept the sign-in (" + tokenRes.status + (why ? ", " + why : "") + ").");
+    }
     const grant = await tokenRes.json();
-    const userRes = await fetch(DISCORD_API + "/users/@me", { headers: { authorization: "Bearer " + grant.access_token } });
+    const userRes = await fetch(DISCORD_API + "/users/@me", { headers: { authorization: "Bearer " + grant.access_token, "user-agent": UA } });
     if (!userRes.ok) fail(401, "Couldn't read your Discord account. Try again.");
     const user = await userRes.json();
     if (!ID.test(String(user.id || ""))) fail(401, "Couldn't read your Discord account. Try again.");
     // We only needed the id: hand Discord's token back right away.
     try {
-        await fetch(DISCORD_API + "/oauth2/token/revoke", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+        await fetch(DISCORD_API + "/oauth2/token/revoke", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": UA },
             body: new URLSearchParams({ client_id: env.DISCORD_CLIENT_ID, client_secret: env.DISCORD_CLIENT_SECRET, token: grant.access_token }) });
     } catch (_) {}
 
