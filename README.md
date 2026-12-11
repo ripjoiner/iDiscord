@@ -18,6 +18,15 @@
 
 ## Install
 
+1. Download **iDiscord-Launcher.exe** from the [latest release](https://github.com/ripjoiner/iDiscord/releases/latest).
+2. Open it. It finds Discord, Discord PTB and Discord Canary on your PC.
+3. Click **Install iDiscord**. The launcher closes Discord, sets it up and opens it again.
+
+Use the same launcher to update, repair or uninstall. Windows may say "Windows protected your PC" the first time, because the launcher isn't signed yet: choose **More info**, then **Run anyway**.
+
+<details>
+<summary>Install without the launcher</summary>
+
 1. Install [Node.js](https://nodejs.org) (the LTS version).
 2. [Download iDiscord](https://github.com/ripjoiner/iDiscord/archive/refs/heads/main.zip) and unzip it somewhere permanent, such as your Documents folder.
 3. Double-click **iDiscord Installer.cmd**, pick your Discord (Stable, PTB or Canary), and choose **Install**.
@@ -34,6 +43,8 @@ npm run inject -- canary
 ```
 
 Use `stable`, `ptb` or `canary`.
+
+</details>
 
 ## Updating
 

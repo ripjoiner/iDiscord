@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'">
+<title>iDiscord Launcher</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="window">
+  <header class="titlebar">
+    <div class="brand"><img src="logo.png" alt="" width="20" height="20">iDiscord</div>
+    <div class="controls">
+      <button class="ctl" id="min" aria-label="Minimise"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+      <button class="ctl close" id="close" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+    </div>
+  </header>
+
+  <main id="home" class="view home" hidden>
+    <section class="hero">
+      <img class="logo" src="logo.png" alt="iDiscord logo" width="104" height="104">
+      <h1>iDiscord</h1>
+      <p class="tagline">A calmer, faster Discord for Windows.</p>
+      <div class="pill" id="pill"><span class="dot"></span><span id="pillText">Checking for the latest version</span></div>
+      <div class="grow"></div>
+      <button class="primary" id="primary" disabled>Checking</button>
+      <div class="links">
+        <button class="link" id="openFolder">Open iDiscord folder</button>
+        <button class="link danger" id="uninstallAll">Uninstall all</button>
+      </div>
+    </section>
+    <section class="apps">
+      <div class="label">Your Discord apps</div>
+      <div id="list" class="list"></div>
+      <div class="grow"></div>
+      <label class="check"><input type="checkbox" id="restart" checked>Open Discord again when done</label>
+    </section>
+  </main>
+
+  <main id="confirm" class="view center" hidden>
+    <div class="badge warn"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path d="M15 9v8M15 21.5v.5" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg></div>
+    <h1 id="confirmTitle">Uninstall iDiscord?</h1>
+    <p class="sub" id="confirmText">Discord goes back to normal. Your iDiscord settings are kept, so they come back if you install again.</p>
+    <div class="row">
+      <button class="secondary" id="confirmNo">Cancel</button>
+      <button class="primary danger" id="confirmYes">Uninstall</button>
+    </div>
+  </main>
+
+  <main id="working" class="view center" hidden>
+    <div class="spinner" aria-hidden="true"></div>
+    <h1 id="workTitle">Working</h1>
+    <p class="sub" id="workSub"></p>
+    <div class="bar"><div id="barFill"></div></div>
+    <ol class="steps" id="steps"></ol>
+  </main>
+
+  <main id="done" class="view center" hidden>
+    <div class="badge ok"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><path d="M9 17.5l5.5 5.5L25.5 11" stroke="#fff" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <h1>All set</h1>
+    <p class="sub" id="doneText"></p>
+    <div class="row">
+      <button class="secondary" id="back">Back</button>
+      <button class="primary" id="closeApp">Close launcher</button>
+    </div>
+  </main>
+
+  <main id="failed" class="view center" hidden>
+    <div class="badge bad"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path d="M10 10l10 10M20 10l-10 10" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg></div>
+    <h1>That didn't work</h1>
+    <p class="sub" id="failText"></p>
+    <div class="row"><button class="primary" id="failBack">Back</button></div>
+  </main>
+
+  <div class="menu" id="menu" role="menu" hidden><button role="menuitem" id="menuUninstall">Uninstall</button></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

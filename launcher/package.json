@@ -1,0 +1,48 @@
+{
+  "name": "idiscord-launcher",
+  "productName": "iDiscord Launcher",
+  "version": "0.8.1",
+  "description": "Install, update and uninstall iDiscord.",
+  "main": "main.js",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "author": "ripjoiner",
+  "scripts": {
+    "prepare-files": "node prepare.js",
+    "start": "node prepare.js && electron .",
+    "dist": "node prepare.js && electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.ripjoiner.idiscord.launcher",
+    "productName": "iDiscord Launcher",
+    "files": [
+      "main.js",
+      "preload.js",
+      "core.js",
+      "asar.js",
+      "ui/**",
+      "build/icon.ico"
+    ],
+    "extraResources": [
+      {
+        "from": "bundle.json",
+        "to": "bundle.json"
+      }
+    ],
+    "directories": {
+      "output": "out",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": "portable",
+      "icon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "iDiscord-Launcher.exe"
+    }
+  }
+}
