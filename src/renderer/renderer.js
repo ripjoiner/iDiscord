@@ -90,9 +90,7 @@
         wallpaper: "dusk",
         refraction: true,
         reduceTransparency: false,
-        dock: true,                  // macOS-style dock at the bottom instead of the server column
-        dockMagnify: true,           // icons grow under the pointer
-        dockAutoHide: true,          // dock waits below the bottom edge until the pointer reaches it
+        notch: true,                 // MacBook-style notch with quick DMs, in full screen
         fullScreen: true,            // open Discord in full screen (F11 switches)
         // Performance (see "Performance" below)
         perfMode: "auto",            // auto | quality | balanced | light
@@ -375,55 +373,13 @@
     }
 
     // ---------------------------------------------------------------------------------------
-    // Dock
+    // Notch
     // ---------------------------------------------------------------------------------------
-    // A macOS-style dock along the bottom of the window: Discord (Home), a separator, then your
-    // servers in Discord's own order. It follows the Mac dock's behaviour:
-    //  - magnification: the icon under the pointer grows and its neighbours grow less, with a
-    //    smooth fall-off (the golden-ratio steps used by the well-known web recreations of the
-    //    Dock), eased by a spring; the dock widens and icons grow upward from its floor
-    //  - a name label above the hovered icon
-    //  - a small dot under the server you're in and under servers with unread messages
-    //  - a red badge with the number of mentions
-    //  - the launch bounce when you open a server, and one bounce when a server mentions you,
-    //    using the Dock's own bounce curve (three hops of 1, 1/2 and 1/4 the icon's height over
-    //    32 frames at 30 fps)
-    // The server column is hidden while the dock is on; Discord still renders it, and the dock
-    // opens servers through it so Discord remembers your last channel in each.
-    var DOCK = {
-        base: 44,          // icon size at rest (px)
-        peak: 2,           // size under the pointer, times base
-        reach: 6,          // how far magnification spreads, in icon widths
-        gapFrac: 0.14,     // space between icons, fraction of base
-        pad: 6,            // dock padding
-        floor: 10,         // padding under icons (where the dots sit)
-        margin: 8          // space between the dock and the window edge
-    };
-    // Mac Dock bounce: offsets in 1/128ths of the icon height, 32 frames over 32/30 s.
-    var DOCK_BOUNCE = [0, 32, 60, 83, 100, 114, 124, 128, 128, 124, 114, 100, 83, 60, 32,
-        0, 24, 42, 54, 62, 64, 62, 54, 42, 24, 0, 18, 28, 32, 28, 18, 0];
-    var DOCK_BOUNCE_MS = 32000 / 30;
-
-    // Size for an icon whose centre is `dist` px from the pointer (null = pointer away).
-    function dockTargetSize(dist, base, peak, reach) {
-        if (dist === null || dist === undefined || !isFinite(dist)) return base;
-        var d = Math.abs(dist) / base, r = reach;
-        // breakpoints (in icon widths) and how much of the growth each gets
-        var xs = [0, r * 0.5, r * 0.8, r], ys = [1, 0.382, 0.0618, 0];
-        if (d >= r) return base;
-        for (var i = 1; i < xs.length; i++) {
-            if (d <= xs[i]) {
-                var t = (d - xs[i - 1]) / (xs[i] - xs[i - 1]);
-                var f = ys[i - 1] + (ys[i] - ys[i - 1]) * t;
-                return base + (base * peak - base) * f;
-            }
-        }
-        return base;
-    }
-
-    // What the dock shows, from Discord's stores: servers in Discord's order, with server folders
-    // as stacks (one icon that opens into a grid, like a folder in the Mac dock).
-    function dockModel() {
+    // A MacBook-style notch at the top centre of the window: black, flush with the top edge, with
+    // rounded lower corners and the small inward curves where it meets the edge. It shows who is
+    // typing to you and pops out with new direct messages; click it for quick DMs and servers.
+    // Your servers in Discord's order (folders opened up), with unread and mention counts.
+    function guildModel() {
         var sorted = findStore("SortedGuildStore"), guilds = findStore("GuildStore");
         var reads = findStore("GuildReadStateStore"), sel = findStore("SelectedGuildStore");
         var groups = [];
@@ -447,7 +403,7 @@
             var unread = false, mentions = 0;
             try { unread = !!(reads && reads.hasUnread && reads.hasUnread(id)); } catch (_) {}
             try { mentions = (reads && reads.getMentionCount && reads.getMentionCount(id)) || 0; } catch (_) {}
-            return { type: "guild", id: String(id), name: g.name || "Server", icon: dockIconURL(g), selected: String(id) === String(current), unread: unread, mentions: mentions };
+            return { type: "guild", id: String(id), name: g.name || "Server", icon: guildIconURL(g), selected: String(id) === String(current), unread: unread, mentions: mentions };
         }
         var items = [];
         groups.forEach(function (gr) {
@@ -463,7 +419,7 @@
         });
         return { home: !current, items: items };
     }
-    function dockIconURL(g) {
+    function guildIconURL(g) {
         try {
             if (typeof g.getIconURL === "function") {
                 var u = g.getIconURL(128, false);
@@ -472,569 +428,416 @@
         } catch (_) {}
         return g.icon ? "https://cdn.discordapp.com/icons/" + g.id + "/" + g.icon + ".webp?size=128" : null;
     }
-    function dockInitials(name) {
+    function initialsOf(name) {
         return String(name).split(/\s+/).filter(Boolean).slice(0, 3).map(function (w) { return w[0]; }).join("").toUpperCase() || "?";
     }
 
-    var dock = { on: false, base: DOCK.base, root: null, bar: null, label: null, items: new Map(), home: null, sep: null,
-        mouseX: null, raf: 0, lastMentions: {}, selected: undefined, watch: null, unsub: [], style: null, hovered: null };
 
-    var DOCK_CSS = [
-        'html[data-idiscord-dock="on"] :is([class^="guilds_"],[class*=" guilds_"]){display:none!important}',
-        // No strip of its own: like the Mac dock, it floats over the bottom of the chat pane, and the
-        // pane makes room underneath with its own (themed) background, so it blends with any theme.
-        'html[data-idiscord-dock="on"] [data-idiscord-dock-host]{position:relative}',
-        // Nothing is reserved, so no strip of a different colour can appear: lists simply scroll under
-        // the dock, and only message boxes move up so the dock never covers what you type.
-        'html[data-idiscord-dock="on"]:not([data-idiscord-dock-auto]) [data-idiscord-dock-page] :is(form[class^="form_"],form[class*=" form_"]){padding-bottom:calc(var(--idiscord-dock-space,76px) - 8px)!important}',
-        'html[data-idiscord-dock="on"]:not([data-idiscord-dock-auto]) [data-idiscord-dock-pad]{padding-bottom:var(--idiscord-dock-space,76px)!important;box-sizing:border-box}',
-        '#idiscord-dock{position:absolute;left:0;width:100%;bottom:var(--idiscord-dock-margin,8px);display:flex;justify-content:center;pointer-events:none;z-index:50}',
-        // Auto-hide: the dock rests below the bottom edge and slides up when the pointer reaches it.
-        'html[data-idiscord-dock-auto] #idiscord-dock{transform:translateY(calc(100% + 40px));transition:transform .32s cubic-bezier(.32,.72,0,1)}',
-        'html[data-idiscord-dock-auto] #idiscord-dock[data-shown]{transform:none;transition-duration:.26s}',
-        'html[data-idiscord-dock-auto] #idiscord-dock:not([data-shown]) #idiscord-dock-bar{pointer-events:none}',
-        '#idiscord-dock-bar{pointer-events:auto;display:flex;align-items:flex-end;height:var(--idiscord-dock-h,60px);box-sizing:border-box;padding:0 var(--idiscord-dock-pad,6px) var(--idiscord-dock-floor,10px);gap:var(--idiscord-dock-gap,6px);border-radius:22px;',
-        'background:var(--idiscord-dock-tint,rgba(38,38,46,.32));-webkit-backdrop-filter:blur(14px) saturate(1.7);backdrop-filter:blur(14px) saturate(1.7);',
-        'box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),inset 0 1px 0 rgba(255,255,255,.1),0 10px 30px rgba(0,0,0,.28)}',
-        'html[data-idiscord-theme="daylight-glass"] #idiscord-dock-bar{--idiscord-dock-tint:rgba(255,255,255,.4);box-shadow:inset 0 0 0 1px rgba(255,255,255,.55),0 10px 30px rgba(0,0,0,.14)}',
-        '.idiscord-dock-item{position:relative;flex:none;cursor:pointer;margin-bottom:0}',
-        '.idiscord-dock-icon{position:absolute;left:0;right:0;bottom:0;height:100%;border-radius:22.5%;overflow:hidden;will-change:transform;container-type:size}',
-        '.idiscord-dock-icon img{width:100%;height:100%;display:block;object-fit:cover;-webkit-user-drag:none}',
-        '.idiscord-dock-tile{width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#fff;font:600 32cqh/1 var(--font-primary,system-ui);letter-spacing:.02em;background:linear-gradient(180deg,#5b5d68,#3d3f48)}',
-        '.idiscord-dock-home{background:linear-gradient(180deg,#6f7bff,#5865f2);color:#fff;display:flex;align-items:center;justify-content:center}',
-        '.idiscord-dock-home svg{width:58%;height:58%}',
-        '.idiscord-dock-dot{position:absolute;left:50%;bottom:calc(var(--idiscord-dock-floor,10px) * -1 + 3px);width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--idiscord-dock-dotc,rgba(255,255,255,.78));opacity:0;transition:opacity .2s}',
-        'html[data-idiscord-theme="daylight-glass"] .idiscord-dock-dot{--idiscord-dock-dotc:rgba(0,0,0,.62)}',
-        '.idiscord-dock-item[data-open="1"] .idiscord-dock-dot{opacity:1}',
-        '.idiscord-dock-badge{position:absolute;top:-4px;right:-5px;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:#ff3b30;color:#fff;font:600 11px/18px var(--font-primary,system-ui);text-align:center;box-shadow:0 1px 2px rgba(0,0,0,.3);display:none}',
-        '.idiscord-dock-item[data-mentions] .idiscord-dock-badge{display:block}',
-        '.idiscord-dock-sep{flex:none;align-self:center;width:1px;height:calc(var(--idiscord-dock-base,44px) * .78);margin:0 3px calc(var(--idiscord-dock-floor,10px) * -1 + var(--idiscord-dock-floor,10px) / 2 + 2px);background:rgba(255,255,255,.28)}',
-        'html[data-idiscord-theme="daylight-glass"] .idiscord-dock-sep{background:rgba(0,0,0,.18)}',
-        '#idiscord-dock-label{position:absolute;bottom:0;left:0;padding:4px 10px;border-radius:7px;white-space:nowrap;pointer-events:none;color:#fff;font:500 13px/16px var(--font-primary,system-ui);',
-        'background:rgba(28,28,32,.78);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12),0 4px 14px rgba(0,0,0,.25);opacity:0;transition:opacity .08s;max-width:260px;overflow:hidden;text-overflow:ellipsis}',
-        '.idiscord-dock-stackicon{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:6%;padding:12%;box-sizing:border-box;background:color-mix(in srgb,var(--idiscord-stack-tint,#8e8e99) 34%,rgba(120,120,135,.35))}',
-        '.idiscord-dock-stackcell{border-radius:24%;overflow:hidden;min-width:0;min-height:0;container-type:size}',
-        '.idiscord-dock-stackcell img{width:100%;height:100%;display:block;object-fit:cover}',
-        '#idiscord-dock-stack{position:absolute;padding:14px 14px 10px;border-radius:20px;color:#fff;pointer-events:auto;opacity:0;transform:scale(.92) translateY(8px);transition:opacity .16s ease,transform .22s cubic-bezier(.2,.9,.3,1.15);',
-        'background:rgba(34,34,40,.62);-webkit-backdrop-filter:blur(18px) saturate(1.7);backdrop-filter:blur(18px) saturate(1.7);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),0 16px 40px rgba(0,0,0,.35);max-height:60vh;overflow:auto}',
-        '#idiscord-dock-stack[data-shown]{opacity:1;transform:none}',
-        '.idiscord-dock-stack-title{font:600 13px/18px var(--font-primary,system-ui);text-align:center;margin:0 0 10px;opacity:.9}',
-        '.idiscord-dock-stack-grid{display:grid;gap:10px 6px}',
-        '.idiscord-dock-stack-item{display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;border-radius:10px;padding:6px 2px;position:relative}',
-        '.idiscord-dock-stack-item:hover,.idiscord-dock-stack-item:focus-visible{background:rgba(255,255,255,.1);outline:none}',
-        '.idiscord-dock-stack-icon{position:relative;width:48px;height:48px;border-radius:22.5%;container-type:size}',
-        '.idiscord-dock-stack-icon>img,.idiscord-dock-stack-icon>.idiscord-dock-tile{width:100%;height:100%;border-radius:22.5%;overflow:hidden;display:flex}',
-        '.idiscord-dock-stack-icon>img{object-fit:cover}',
-        '.idiscord-dock-stack-name{font:500 11px/14px var(--font-primary,system-ui);max-width:72px;text-align:center;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}',
-        '.idiscord-dock-stack-item[data-open="1"] .idiscord-dock-stack-name::after{content:"";display:block;width:4px;height:4px;border-radius:50%;margin:3px auto 0;background:rgba(255,255,255,.78)}',
-        'html[data-idiscord-theme="daylight-glass"] #idiscord-dock-stack{background:rgba(250,250,252,.7);color:#111;box-shadow:inset 0 0 0 1px rgba(255,255,255,.6),0 16px 40px rgba(0,0,0,.16)}',
-        'html[data-idiscord-theme="daylight-glass"] #idiscord-dock-label{background:rgba(250,250,252,.82);color:#111;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08),0 4px 14px rgba(0,0,0,.12)}'
-    ].join("\n");
-
-    function dockEl(tag, cls) { var n = document.createElement(tag); if (cls) n.className = cls; return n; }
-
-    function dockMakeItem(key, kind) {
-        var item = dockEl("div", "idiscord-dock-item");
-        item.setAttribute("data-key", key);
-        item.setAttribute("role", "button");
-        item.tabIndex = 0;
-        var icon = dockEl("div", "idiscord-dock-icon" + (kind === "home" ? " idiscord-dock-home" : ""));
-        var dot = dockEl("div", "idiscord-dock-dot");
-        var badge = dockEl("div", "idiscord-dock-badge");
-        item.appendChild(icon); item.appendChild(badge); item.appendChild(dot);
-        var rec = { key: key, el: item, icon: icon, badge: badge, size: dock.base, last: dock.base, target: dock.base, name: "", src: undefined, kind: kind };
-        item.style.width = item.style.height = dock.base + "px";
-        item.addEventListener("click", function () { dockOpen(rec); });
-        item.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); dockOpen(rec); } });
-        return rec;
-    }
-
-    // The Discord logo from Discord's own Home button, so it matches the client exactly.
-    function dockHomeGlyph(rec) {
-        if (rec.realGlyph) return;
-        var src = document.querySelector('[data-list-item-id="guildsnav___home"] svg') ||
-            document.querySelector(':is(nav[class^="guilds_"],nav[class*=" guilds_"]) [aria-label="Direct Messages"] svg') ||
-            document.querySelector(':is(nav[class^="guilds_"],nav[class*=" guilds_"]) [class*="childWrapper_"] svg');
-        if (src) {
-            rec.icon.textContent = "";
-            rec.icon.appendChild(src.cloneNode(true));
-            rec.realGlyph = true;
-            return;
-        }
-        if (rec.icon.firstChild) return;
-        var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        svg.setAttribute("viewBox", "0 0 24 24");
-        svg.innerHTML = '<path fill="currentColor" d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v9a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.4c-.5.4-1.3 0-1.3-.6V17A2.5 2.5 0 0 1 4 14.5z"/>';
-        rec.icon.appendChild(svg);
-    }
-    function dockRender() {
-        if (!dock.on || !dock.bar) return;
-        var m = dockModel();
-        var home = dock.home;
-        home.name = "Direct Messages";
-        home.el.setAttribute("aria-label", home.name);
-        home.el.setAttribute("data-open", m.home ? "1" : "0");
-        dockHomeGlyph(home);
-        var seen = {};
-        var order = [home.el, dock.sep];
-        var newSelected = null;
-        m.items.forEach(function (it) {
-            seen[it.id] = 1;
-            var rec = dock.items.get(it.id);
-            if (!rec) { rec = dockMakeItem(it.id, it.type); if (it.type === "guild") rec.guildId = it.id; dock.items.set(it.id, rec); }
-            if (rec.name !== it.name) { rec.name = it.name; rec.el.setAttribute("aria-label", it.name); }
-            if (it.type === "folder") {
-                var sig = it.guilds.slice(0, 4).map(function (x) { return x.icon || x.name; }).join("|") + "#" + (it.color || "");
-                if (rec.src !== sig) { rec.src = sig; dockStackIcon(rec.icon, it); }
-                rec.folder = it;
-            } else if (rec.src !== it.icon) {
-                rec.src = it.icon;
-                rec.icon.textContent = "";
-                if (it.icon) {
-                    var img = dockEl("img"); img.alt = ""; img.draggable = false; img.decoding = "async"; img.src = it.icon;
-                    rec.icon.appendChild(img);
-                } else {
-                    var tile = dockEl("div", "idiscord-dock-tile"); tile.textContent = dockInitials(it.name);
-                    rec.icon.appendChild(tile);
-                }
-            }
-            rec.el.setAttribute("data-open", it.selected || it.unread ? "1" : "0");
-            if (it.mentions > 0) { rec.el.setAttribute("data-mentions", it.mentions); rec.badge.textContent = it.mentions > 99 ? "99+" : String(it.mentions); }
-            else rec.el.removeAttribute("data-mentions");
-            // A new mention on a server you're not in: one bounce, like an app asking for attention.
-            var before = dock.lastMentions[it.id] || 0;
-            if (it.mentions > before && !it.selected && dock.rendered) {
-                if (dockAuto() && dock.root && !dock.root.hasAttribute("data-shown")) dockShow(2600);
-                dockBounce(rec);
-            }
-            dock.lastMentions[it.id] = it.mentions;
-            if (it.selected) newSelected = it.type === "folder" ? it.guilds.filter(function (x) { return x.selected; })[0].id : it.id;
-            order.push(rec.el);
-        });
-        dock.items.forEach(function (rec, id) { if (!seen[id]) { rec.el.remove(); dock.items.delete(id); delete dock.lastMentions[id]; } });
-        dock.sep.style.display = m.items.length ? "" : "none";
-        // Re-order only when it changed (moving nodes restarts their images).
-        var kids = dock.bar.children, same = kids.length === order.length;
-        for (var i = 0; same && i < order.length; i++) if (kids[i] !== order[i]) same = false;
-        if (!same) order.forEach(function (n) { dock.bar.appendChild(n); });
-        if (dock.stack && dock.stack.rec && dock.items.get(dock.stack.rec.key)) dockStackFill(dock.stack.rec.folder);
-        dockFit(m.items.length + 1);
-        dock.selected = m.home ? "home" : newSelected;
-        dock.rendered = true;
-    }
-
-    function dockBounce(rec) {
-        if (store.all().reduceMotion || !rec.icon.animate) return;
-        if (rec.bouncing) return;
-        rec.bouncing = true;
-        var h = dock.base;
-        var frames = DOCK_BOUNCE.map(function (f) { return { transform: "translateY(" + (-(f / 128) * h).toFixed(2) + "px)" }; });
-        var a = rec.icon.animate(frames, { duration: DOCK_BOUNCE_MS, easing: "linear" });
-        a.onfinish = a.oncancel = function () { rec.bouncing = false; };
-    }
-
-    // Opens a server the way Discord's own column does, so it returns you to your last channel.
-    function dockOpen(rec) {
-        if (rec.kind === "folder") { dockStackToggle(rec); return; }
-        dockStackClose();
-        dockGo(rec, rec.kind === "home" ? "home" : rec.guildId);
-    }
-    function dockGo(rec, target) {
-        if (dock.selected !== target) dockBounce(rec);
-        var nav = document.querySelector('[data-list-item-id="guildsnav___' + target + '"]');
-        if (nav) { nav.click(); return; }
-        var path = "/channels/@me";
-        if (target !== "home") {
-            path = "/channels/" + target;
-            try {
-                var sc = findStore("SelectedChannelStore");
-                var last = sc && sc.getLastSelectedChannelId ? sc.getLastSelectedChannelId(target) : null;
-                if (last) path += "/" + last;
-            } catch (_) {}
-        }
-        var go = dockRouter();
-        if (go) { try { go(path); return; } catch (e) { fail("dockNavigate", e); } }
+    function navigatePath(path) {
+        var go = discordRouter();
+        if (go) { try { go(path); return; } catch (e) { fail("navigate", e); } }
         try { history.pushState(null, "", path); window.dispatchEvent(new PopStateEvent("popstate")); } catch (_) {}
     }
-    // ---- stacks (server folders)
-    function dockStackIcon(box, folder) {
-        box.textContent = "";
-        box.classList.add("idiscord-dock-stackicon");
-        if (folder.color) box.style.setProperty("--idiscord-stack-tint", "#" + ("000000" + Number(folder.color).toString(16)).slice(-6));
-        folder.guilds.slice(0, 4).forEach(function (g) {
-            var cell = dockEl("div", "idiscord-dock-stackcell");
-            if (g.icon) { var img = dockEl("img"); img.alt = ""; img.draggable = false; img.src = g.icon; cell.appendChild(img); }
-            else { var t = dockEl("div", "idiscord-dock-tile"); t.textContent = dockInitials(g.name); cell.appendChild(t); }
-            box.appendChild(cell);
-        });
+    // Opens a server the way Discord's own column does, so it returns you to your last channel.
+    function openGuild(id) {
+        var nav = document.querySelector('[data-list-item-id="guildsnav___' + id + '"]');
+        if (nav) { nav.click(); return; }
+        var path = "/channels/" + id;
+        try {
+            var sc = findStore("SelectedChannelStore");
+            var last = sc && sc.getLastSelectedChannelId ? sc.getLastSelectedChannelId(id) : null;
+            if (last) path += "/" + last;
+        } catch (_) {}
+        navigatePath(path);
     }
-    function dockStackToggle(rec) {
-        if (dock.stack && dock.stack.rec === rec) { dockStackClose(); return; }
-        dockStackClose();
-        var panel = dockEl("div"); panel.id = "idiscord-dock-stack";
-        panel.setAttribute("role", "menu"); panel.setAttribute("aria-label", rec.name);
-        var title = dockEl("div", "idiscord-dock-stack-title");
-        var grid = dockEl("div", "idiscord-dock-stack-grid");
-        panel.appendChild(title); panel.appendChild(grid);
-        dock.root.appendChild(panel);
-        dock.stack = { rec: rec, panel: panel, title: title, grid: grid };
-        dockStackFill(rec.folder);
-        dockStackPlace();
-        requestAnimationFrame(function () { panel.setAttribute("data-shown", "1"); });
-        dock.stack.away = function (e) { if (!panel.contains(e.target) && !rec.el.contains(e.target)) dockStackClose(); };
-        dock.stack.key = function (e) { if (e.key === "Escape") dockStackClose(); };
-        document.addEventListener("mousedown", dock.stack.away, true);
-        document.addEventListener("keydown", dock.stack.key, true);
-        dock.mouseX = null; dockKick();
-    }
-    function dockStackFill(folder) {
-        var st = dock.stack;
-        if (!st || !folder) return;
-        st.title.textContent = folder.name;
-        st.grid.textContent = "";
-        folder.guilds.forEach(function (g) {
-            var cell = dockEl("div", "idiscord-dock-stack-item");
-            cell.setAttribute("role", "menuitem"); cell.tabIndex = 0;
-            var ic = dockEl("div", "idiscord-dock-stack-icon");
-            if (g.icon) { var img = dockEl("img"); img.alt = ""; img.draggable = false; img.src = g.icon; ic.appendChild(img); }
-            else { var t = dockEl("div", "idiscord-dock-tile"); t.textContent = dockInitials(g.name); ic.appendChild(t); }
-            if (g.mentions > 0) { var b = dockEl("div", "idiscord-dock-badge"); b.style.display = "block"; b.textContent = g.mentions > 99 ? "99+" : String(g.mentions); ic.appendChild(b); }
-            var nm = dockEl("div", "idiscord-dock-stack-name"); nm.textContent = g.name;
-            if (g.selected || g.unread) cell.setAttribute("data-open", "1");
-            cell.appendChild(ic); cell.appendChild(nm);
-            function go() { dockStackClose(); dockGo(st.rec, g.id); }
-            cell.addEventListener("click", go);
-            cell.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
-            st.grid.appendChild(cell);
-        });
-        var cols = Math.min(5, Math.max(2, Math.ceil(Math.sqrt(folder.guilds.length))));
-        st.grid.style.gridTemplateColumns = "repeat(" + cols + ", 76px)";
-    }
-    function dockStackPlace() {
-        var st = dock.stack;
-        if (!st) return;
-        var rootRect = dock.root.getBoundingClientRect(), r = st.rec.el.getBoundingClientRect();
-        var w = st.panel.offsetWidth;
-        var x = Math.max(8, Math.min(rootRect.width - w - 8, r.left + r.width / 2 - rootRect.left - w / 2));
-        st.panel.style.left = x + "px";
-        st.panel.style.bottom = (rootRect.bottom - r.top + 12) + "px";
-        st.panel.style.transformOrigin = (r.left + r.width / 2 - rootRect.left - x) + "px 100%";
-    }
-    function dockStackClose() {
-        var st = dock.stack;
-        if (!st) return;
-        dock.stack = null;
-        document.removeEventListener("mousedown", st.away, true);
-        document.removeEventListener("keydown", st.key, true);
-        st.panel.removeAttribute("data-shown");
-        setTimeout(function () { st.panel.remove(); }, 160);
-    }
-
-    var dockRouterFn;
-    function dockRouter() {
-        if (dockRouterFn !== undefined) return dockRouterFn;
-        dockRouterFn = null;
+    var routerFn;
+    function discordRouter() {
+        if (routerFn !== undefined) return routerFn;
+        routerFn = null;
         findExports(function (e) {
             if (!e || typeof e !== "object") return false;
             for (var k in e) {
                 try {
                     var v = e[k];
-                    if (typeof v === "function" && Function.prototype.toString.call(v).indexOf("transitionTo - Transitioning to") !== -1) { dockRouterFn = v; return true; }
+                    if (typeof v === "function" && Function.prototype.toString.call(v).indexOf("transitionTo - Transitioning to") !== -1) { routerFn = v; return true; }
                 } catch (_) {}
             }
             return false;
         });
-        return dockRouterFn;
+        return routerFn;
     }
 
-    // ---- magnification
-    function dockAllItems() {
-        var list = [dock.home];
-        var kids = dock.bar.children;
-        for (var i = 0; i < kids.length; i++) {
-            var key = kids[i].getAttribute("data-key");
-            if (key && key !== "home") { var r = dock.items.get(key); if (r) list.push(r); }
-        }
-        return list;
+
+    // What a message says, in one line.
+    function notchPreview(m) {
+        if (!m) return "";
+        var t = String(m.content || "").replace(/\s+/g, " ").trim();
+        if (t) return t.length > 140 ? t.slice(0, 139) + "\u2026" : t;
+        if (m.attachments && m.attachments.length) return "Sent an attachment";
+        if (m.sticker_items && m.sticker_items.length || m.stickerItems && m.stickerItems.length) return "Sent a sticker";
+        if (m.embeds && m.embeds.length) return "Sent a link";
+        return "Sent a message";
     }
-    function dockFrame() {
-        dock.raf = 0;
-        if (!dock.on || !dock.bar) return;
-        var all = store.all();
-        var magnify = all.dockMagnify && !all.reduceMotion;
-        var moving = false, hovered = null;
-        var list = dockAllItems();
-        var rects = [], extra = 0, i, rec, r;
-        for (i = 0; i < list.length; i++) {
-            rec = list[i];
-            r = rects[i] = rec.el.getBoundingClientRect();
-            var dist = dock.mouseX === null ? null : dock.mouseX - (r.left + r.width / 2);
-            rec.target = magnify ? dockTargetSize(dist, dock.base, DOCK.base * DOCK.peak / dock.base, DOCK.reach) : dock.base;
-            extra += rec.target - dock.base;
-        }
-        // Never grow past the window: scale the bump down if there isn't room for all of it.
-        var rest = list.length * dock.base * (1 + DOCK.gapFrac) + DOCK.pad * 2 + 8;
-        var room = Math.max(0, (dock.avail || window.innerWidth) - rest);
-        var k = extra > room && extra > 0 ? room / extra : 1;
-        var half = dock.base * DOCK.gapFrac / 2;
-        for (i = 0; i < list.length; i++) {
-            rec = list[i]; r = rects[i];
-            rec.target = dock.base + (rec.target - dock.base) * k;
-            if (dock.mouseX !== null && dock.mouseX >= r.left - half && dock.mouseX < r.right + half) hovered = rec;
-            // Spring toward the target (stiffness 0.1, damping 0.38 per 60 Hz frame).
-            var v = rec.size - rec.last, delta = rec.target - rec.size;
-            var next = rec.size + v + (0.1 * delta - 0.38 * v);
-            rec.last = rec.size;
-            if (Math.abs(next - rec.target) < 0.05 && Math.abs(next - rec.size) < 0.05) { next = rec.target; rec.last = next; }
-            else moving = true;
-            if (next !== rec.size || rec.el.style.width === "") {
-                rec.size = next;
-                rec.el.style.width = rec.el.style.height = next.toFixed(2) + "px";
-            }
-        }
-        dockLabel(hovered);
-        if (moving) dock.raf = requestAnimationFrame(dockFrame);
+    function notchMe() {
+        try { var u = findStore("UserStore"); var me = u && u.getCurrentUser && u.getCurrentUser(); return me ? me.id : null; } catch (_) { return null; }
     }
-    function dockKick() { if (!dock.raf) dock.raf = requestAnimationFrame(dockFrame); }
-    function dockLabel(rec) {
-        var label = dock.label;
-        if (!rec || !rec.name || (dock.stack && dock.stack.rec === rec)) { label.style.opacity = "0"; dock.hovered = null; return; }
-        if (dock.hovered !== rec) { label.textContent = rec.name; dock.hovered = rec; }
-        var rootRect = dock.root.getBoundingClientRect(), r = rec.el.getBoundingClientRect();
-        var w = label.offsetWidth;
-        var x = Math.max(4, Math.min(rootRect.width - w - 4, r.left + r.width / 2 - rootRect.left - w / 2));
-        label.style.left = x.toFixed(1) + "px";
-        label.style.bottom = (rootRect.bottom - r.top + 10).toFixed(1) + "px";
-        label.style.opacity = "1";
+    function notchUserName(u) { return u ? (u.globalName || u.global_name || u.username || "Someone") : "Someone"; }
+    function notchAvatar(u, size) {
+        try { if (u && typeof u.getAvatarURL === "function") { var a = u.getAvatarURL(undefined, size || 64); if (typeof a === "string") return a; } } catch (_) {}
+        return null;
+    }
+    // A DM or group DM as the notch shows it.
+    function notchChannel(ch) {
+        var users = findStore("UserStore"), reads = findStore("ReadStateStore"), typing = findStore("TypingStore"), msgs = findStore("MessageStore");
+        var me = notchMe();
+        var ids = (ch.recipients || ch.rawRecipients || []).map(function (r) { return r && r.id ? r.id : r; });
+        var people = ids.map(function (id) { try { return users && users.getUser ? users.getUser(id) : null; } catch (_) { return null; } }).filter(Boolean);
+        var name = ch.name || people.map(notchUserName).join(", ") || "Direct Message";
+        var avatar = null;
+        if (ch.type === 3 && ch.icon) avatar = "https://cdn.discordapp.com/channel-icons/" + ch.id + "/" + ch.icon + ".webp?size=64";
+        else if (people[0]) avatar = notchAvatar(people[0], 64);
+        var who = [];
+        try {
+            var t = typing && typing.getTypingUsers ? typing.getTypingUsers(ch.id) || {} : {};
+            Object.keys(t).forEach(function (uid) { if (uid !== me) { var u = users && users.getUser ? users.getUser(uid) : null; who.push(notchUserName(u)); } });
+        } catch (_) {}
+        var mentions = 0, unread = false, last = "";
+        try { mentions = (reads && reads.getMentionCount && reads.getMentionCount(ch.id)) || 0; } catch (_) {}
+        try { unread = !!(reads && reads.hasUnread && reads.hasUnread(ch.id)); } catch (_) {}
+        try {
+            var list = msgs && msgs.getMessages ? msgs.getMessages(ch.id) : null;
+            var lm = list && (typeof list.last === "function" ? list.last() : (list._array && list._array[list._array.length - 1]));
+            if (lm) last = (lm.author && lm.author.id === me ? "You: " : "") + notchPreview(lm);
+        } catch (_) {}
+        return { id: ch.id, name: name, avatar: avatar, typing: who, mentions: mentions, unread: unread, last: last, sort: String(ch.lastMessageId || ch.last_message_id || ch.id) };
+    }
+    function snowflakeDesc(a, b) { return a.length !== b.length ? b.length - a.length : (a < b ? 1 : a > b ? -1 : 0); }
+    function notchDMs(limit) {
+        var chans = findStore("ChannelStore"), list = [];
+        try {
+            var raw = chans && chans.getSortedPrivateChannels ? chans.getSortedPrivateChannels() :
+                chans && chans.getMutablePrivateChannels ? Object.values(chans.getMutablePrivateChannels()) : [];
+            list = (raw || []).filter(function (c) { return c && (c.type === 1 || c.type === 3); }).map(notchChannel);
+        } catch (e) { diag("notchDMs", "couldn't read DMs: " + (e && e.message)); }
+        list.sort(function (a, b) { return (b.mentions > 0) - (a.mentions > 0) || snowflakeDesc(a.sort, b.sort); });
+        return list.slice(0, limit || 6);
+    }
+    // Discord's own "send message" action, for quick replies.
+    var sendFn;
+    function notchSender() {
+        if (sendFn !== undefined) return sendFn;
+        sendFn = null;
+        var mod = findExports(function (e) {
+            return e && typeof e === "object" && e["__idiscordProbe" + Math.random()] === undefined &&
+                typeof e.sendMessage === "function" && typeof e.editMessage === "function" && typeof e.deleteMessage === "function";
+        }, true);
+        if (mod) sendFn = function (channelId, text) { return mod.sendMessage(channelId, { content: text, tts: false, invalidEmojis: [], validNonShortcutEmojis: [] }, undefined, {}); };
+        return sendFn;
     }
 
-    // The dock lives in the area that holds the (hidden) server column, the channel list and the
-    // chat, so it sits under them, takes its own space at the bottom, and is covered by Settings
-    // and other full-window layers like the rest of the app.
-    function dockHost() {
-        var nav = document.querySelector('nav:is([class^="guilds_"],[class*=" guilds_"])') ||
-            document.querySelector(':is([class^="guilds_"],[class*=" guilds_"])');
-        if (!nav) return null;
-        var el = nav.parentElement, min = window.innerWidth * 0.8;
-        while (el && el !== document.body && el.clientWidth < min) el = el.parentElement;
-        return el && el !== document.body ? el : null;
+    var NOTCH_CSS = [
+        '#idiscord-notch{position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:1003;font-family:var(--font-primary,system-ui);color:#fff;pointer-events:none}',
+        '.idn-shape{position:relative;pointer-events:auto;background:#000;width:186px;height:32px;border-radius:0 0 12px 12px;overflow:visible;cursor:pointer;',
+        'transition:width .42s cubic-bezier(.32,.72,0,1),height .42s cubic-bezier(.32,.72,0,1),border-radius .42s cubic-bezier(.32,.72,0,1),box-shadow .3s}',
+        // The inward curves where the notch meets the top edge.
+        '.idn-shape::before,.idn-shape::after{content:"";position:absolute;top:0;width:10px;height:10px;pointer-events:none}',
+        '.idn-shape::before{left:-10px;background:radial-gradient(circle at 0 100%,transparent 9.5px,#000 10px)}',
+        '.idn-shape::after{right:-10px;background:radial-gradient(circle at 100% 100%,transparent 9.5px,#000 10px)}',
+        '.idn-clip{position:absolute;inset:0;overflow:hidden;border-radius:inherit}',
+        '#idiscord-notch[data-mode="live"] .idn-shape{width:300px}',
+        '#idiscord-notch[data-mode="peek"] .idn-shape{width:440px;height:64px;border-radius:0 0 24px 24px;box-shadow:0 10px 28px rgba(0,0,0,.35)}',
+        '#idiscord-notch[data-mode="open"] .idn-shape{width:480px;border-radius:0 0 28px 28px;cursor:default;box-shadow:0 18px 50px rgba(0,0,0,.5)}',
+        '.idn-part{position:absolute;left:0;right:0;top:0;opacity:0;pointer-events:none;transition:opacity .18s}',
+        '#idiscord-notch[data-mode="live"] .idn-live,#idiscord-notch[data-mode="peek"] .idn-peek,#idiscord-notch[data-mode="open"] .idn-open{opacity:1;pointer-events:auto;transition-delay:.12s}',
+        '.idn-live{height:32px;display:flex;align-items:center;gap:8px;padding:0 12px 0 10px;box-sizing:border-box;font-size:12px;font-weight:500;color:#d9d6e6}',
+        '.idn-av{border-radius:50%;flex:none;object-fit:cover;background:#3a3a44;display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff;overflow:hidden}',
+        '.idn-sq{border-radius:28%}',
+        '.idn-grow{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}',
+        '.idn-dots{display:flex;gap:3px}.idn-dots i{width:4px;height:4px;border-radius:50%;background:#fff;animation:idnType 1.2s infinite}',
+        '.idn-dots i:nth-child(2){animation-delay:.2s}.idn-dots i:nth-child(3){animation-delay:.4s}',
+        '@keyframes idnType{0%,80%,100%{opacity:.25}40%{opacity:1}}',
+        '.idn-badge{min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:#ff3b30;font-size:11px;font-weight:700;line-height:18px;text-align:center;color:#fff;flex:none}',
+        '.idn-peek{height:64px;display:flex;align-items:center;gap:12px;padding:0 18px 0 14px;box-sizing:border-box}',
+        '.idn-name{font-size:13px;font-weight:600;color:#fff}.idn-sub{font-size:12.5px;color:#c9c6d6;margin-top:2px}',
+        '.idn-time{font-size:11px;color:#9a96aa;flex:none}',
+        '.idn-open{padding:12px 14px 16px;box-sizing:border-box;display:flex;flex-direction:column;gap:4px}',
+        '.idn-head{display:flex;align-items:center;justify-content:space-between;padding:0 4px 8px}',
+        '.idn-tabs{display:flex;padding:3px;border-radius:12px;background:rgba(255,255,255,.08);gap:2px}',
+        '.idn-tab{height:28px;padding:0 15px;border:0;border-radius:9px;font:600 13px var(--font-primary,system-ui);cursor:pointer;background:transparent;color:#d9d6e6}',
+        '.idn-tab[aria-selected="true"]{background:rgba(255,255,255,.92);color:#0b0b10}',
+        '.idn-x{width:28px;height:28px;border:0;border-radius:50%;background:rgba(255,255,255,.1);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}',
+        '.idn-row{display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:14px;cursor:pointer;border:0;background:transparent;color:inherit;font:inherit;text-align:left;width:100%}',
+        '.idn-row:hover,.idn-row:focus-visible,.idn-row[data-current]{background:rgba(255,255,255,.1);outline:none}',
+        '.idn-dot{width:8px;height:8px;border-radius:50%;background:#fff;flex:none}',
+        '.idn-empty{font-size:12.5px;color:#9a96aa;padding:10px;text-align:center}',
+        '.idn-input{display:flex;gap:8px;margin-top:8px}',
+        '.idn-input input{flex:1;height:40px;border:0;border-radius:20px;background:rgba(255,255,255,.1);color:#fff;font:13px var(--font-primary,system-ui);padding:0 16px;outline:none;min-width:0}',
+        '.idn-input input::placeholder{color:#9a96aa}',
+        '.idn-send{width:40px;height:40px;border:0;border-radius:50%;background:#5865f2;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex:none}'
+    ].join("\n");
+
+    var notch = { on: false, root: null, mode: "rest", tab: "friends", peek: null, peekT: 0, current: null, unsub: [], style: null };
+
+    function nEl(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
+    function nAvatar(url, name, size, square) {
+        var box = nEl("div", "idn-av" + (square ? " idn-sq" : ""));
+        box.style.width = box.style.height = size + "px";
+        box.style.fontSize = Math.round(size * 0.36) + "px";
+        if (url) { var img = nEl("img"); img.alt = ""; img.src = url; img.style.width = img.style.height = "100%"; img.style.objectFit = "cover"; img.draggable = false; box.appendChild(img); }
+        else box.textContent = initialsOf(name || "?");
+        return box;
     }
-    // The chat pane: Discord's page_ element, or failing that the widest pane in the host.
-    function dockPage(host) {
-        var kids = host.children, best = null, bw = 0;
-        for (var i = 0; i < kids.length; i++) {
-            var k = kids[i];
-            if (k === dock.root) continue;
-            var c = typeof k.className === "string" ? k.className : "";
-            if (/(^|\s)page_/.test(c)) return k;
-            if (k.offsetWidth > bw) { bw = k.offsetWidth; best = k; }
+    function nTyping() { var d = nEl("div", "idn-dots"); d.appendChild(nEl("i")); d.appendChild(nEl("i")); d.appendChild(nEl("i")); d.setAttribute("aria-hidden", "true"); return d; }
+    function nBadge(n) { return nEl("div", "idn-badge", n > 99 ? "99+" : String(n)); }
+
+    // Resting notch: plain black, or the most useful live thing: someone typing, else unread DMs.
+    function notchLive() {
+        var dms = notchDMs(30);
+        var typing = dms.filter(function (d) { return d.typing.length; })[0];
+        var unread = dms.filter(function (d) { return d.mentions > 0; });
+        var total = unread.reduce(function (n, d) { return n + d.mentions; }, 0);
+        var box = notch.live;
+        box.textContent = "";
+        if (typing) {
+            box.appendChild(nAvatar(typing.avatar, typing.name, 20));
+            box.appendChild(nEl("div", "idn-grow", (typing.typing.length > 1 ? typing.name : typing.typing[0]) + " is typing"));
+            box.appendChild(nTyping());
+            if (total) box.appendChild(nBadge(total));
+            return true;
         }
-        return best;
-    }
-    // ---- auto-hide
-    function dockAuto() { return !!store.all().dockAutoHide; }
-    function dockShow(ms) {
-        if (!dock.root) return;
-        clearTimeout(dock.hideT);
-        dock.root.setAttribute("data-shown", "");
-        if (ms) dock.hideT = setTimeout(dockMaybeHide, ms);
-    }
-    function dockMaybeHide() {
-        if (!dock.root || !dockAuto()) return;
-        if (dock.stack || dock.over) { dock.hideT = setTimeout(dockMaybeHide, 400); return; }
-        dock.root.removeAttribute("data-shown");
-        dock.mouseX = null; dockKick();
-    }
-    function dockAutoMove(e) {
-        if (!dock.on || !dockAuto() || !dock.root) return;
-        var shown = dock.root.hasAttribute("data-shown");
-        var area = (dock.page || dock.host);
-        var r = area ? area.getBoundingClientRect() : { left: 0, right: window.innerWidth };
-        // The bottom edge of the window, under the chat: like reaching the edge of the screen on a Mac.
-        if (!shown && e.clientY >= window.innerHeight - 4 && e.clientX >= r.left && e.clientX <= r.right) { dockShow(); return; }
-        if (shown && !dock.over && !dock.stack) {
-            clearTimeout(dock.hideT);
-            dock.hideT = setTimeout(dockMaybeHide, 450);
+        if (unread.length) {
+            box.appendChild(nAvatar(unread[0].avatar, unread[0].name, 20));
+            box.appendChild(nEl("div", "idn-grow", unread.length === 1 ? unread[0].name : unread[0].name + " and " + (unread.length - 1) + " more"));
+            box.appendChild(nBadge(total));
+            return true;
         }
+        return false;
     }
-    function dockAutoApply() {
-        var root = document.documentElement;
-        if (dock.on && dockAuto()) root.setAttribute("data-idiscord-dock-auto", "");
-        else { root.removeAttribute("data-idiscord-dock-auto"); if (dock.root) dock.root.removeAttribute("data-shown"); }
+    function notchSetMode(mode) {
+        notch.mode = mode;
+        notch.root.setAttribute("data-mode", mode);
+        var shape = notch.shape;
+        if (mode === "open") {
+            notchFillOpen();
+            shape.style.height = (notch.open.scrollHeight || 360) + "px";
+        } else shape.style.height = "";
     }
-
-    function dockMount() {
-        if (!dock.root) return;
-        var host = dockHost();
-        if (!host) return;
-        if (dock.host && dock.host !== host) dock.host.removeAttribute("data-idiscord-dock-host");
-        dock.host = host;
-        if (!host.hasAttribute("data-idiscord-dock-host")) host.setAttribute("data-idiscord-dock-host", "");
-        if (dock.root.parentNode !== host || host.lastElementChild !== dock.root) host.appendChild(dock.root);
-        var page = dockPage(host);
-        if (page !== dock.page) {
-            if (dock.page) dock.page.removeAttribute("data-idiscord-dock-page");
-        Array.prototype.forEach.call(document.querySelectorAll("[data-idiscord-dock-pad]"), function (n) { n.removeAttribute("data-idiscord-dock-pad"); });
-            dock.page = page;
-            if (dock.pageRO) dock.pageRO.disconnect();
-            if (page && typeof ResizeObserver !== "undefined") {
-                dock.pageRO = new ResizeObserver(function () { dockPlace(); });
-                dock.pageRO.observe(page);
-            }
-        }
-        if (page && !page.hasAttribute("data-idiscord-dock-page")) page.setAttribute("data-idiscord-dock-page", "");
-        dockPlace();
-        try { dockPadScrollers(); } catch (_) {}
-    }
-    // Lists that reach the bottom of the chat pane get room at their end, so their last item can be
-    // scrolled above the dock.
-    function dockPadScrollers() {
-        if (!dock.page) return;
-        var pb = dock.page.getBoundingClientRect().bottom;
-        var list = dock.page.querySelectorAll(':is([class^="scroller_"],[class*=" scroller_"],[class*="Scroller_"])');
-        for (var i = 0; i < list.length; i++) {
-            var el = list[i];
-            if (el.closest("form")) continue;
-            var cs = getComputedStyle(el);
-            if (!/(auto|scroll)/.test(cs.overflowY)) continue;
-            var on = Math.abs(el.getBoundingClientRect().bottom - pb) <= 24;
-            if (on && !el.hasAttribute("data-idiscord-dock-pad")) el.setAttribute("data-idiscord-dock-pad", "");
-            else if (!on && el.hasAttribute("data-idiscord-dock-pad")) el.removeAttribute("data-idiscord-dock-pad");
-        }
-    }
-    // Centre the dock over the chat pane, so it never covers the channel list.
-    function dockPlace() {
-        if (!dock.root || !dock.host) return;
-        var hr = dock.host.getBoundingClientRect();
-        var pr = dock.page ? dock.page.getBoundingClientRect() : hr;
-        var left = Math.round(pr.left - hr.left), width = Math.round(pr.width);
-        var bottom = Math.max(0, Math.round(hr.bottom - pr.bottom)) + DOCK.margin;
-        if (dock.placed !== left + "/" + width + "/" + bottom) {
-            dock.placed = left + "/" + width + "/" + bottom;
-            dock.root.style.left = left + "px";
-            dock.root.style.width = width + "px";
-            dock.root.style.bottom = bottom + "px";
-            if (dock.rendered) dockFit(dock.items.size + 1);
-        }
+    function notchRefresh() {
+        if (!notch.on || !notch.root) return;
+        if (notch.mode === "open") { notchFillOpen(); notch.shape.style.height = notch.open.scrollHeight + "px"; return; }
+        if (notch.mode === "peek") return;
+        notchSetMode(notchLive() ? "live" : "rest");
     }
 
-    // Like the Mac dock, icons shrink when there are too many to fit the window.
-    function dockFit(count) {
-        var area = dock.page || dock.host;
-        var avail = (area && area.clientWidth ? area.clientWidth : window.innerWidth) - DOCK.margin * 2 - 24;
-        var per = 1 + DOCK.gapFrac;
-        dock.avail = avail;
-        // Leave room for the bump magnification makes under the pointer.
-        var bump = store.all().dockMagnify ? DOCK.base * (DOCK.peak - 1) * 2.2 : 0;
-        var base = Math.floor((avail - bump - DOCK.pad * 2 - 8) / (count * per));
-        base = Math.max(20, Math.min(DOCK.base, base));
-        if (base !== dock.base) {
-            dock.base = base;
-            dockSizeVars();
-            dock.items.forEach(function (r) { r.target = base; });
-            if (dock.home) dock.home.target = base;
-            dockKick();
-        }
+    function notchFillPeek(p) {
+        var box = notch.peekBox;
+        box.textContent = "";
+        box.appendChild(nAvatar(p.avatar, p.name, 38));
+        var mid = nEl("div", "idn-grow");
+        mid.appendChild(nEl("div", "idn-name", p.name));
+        var sub = nEl("div", "idn-sub", p.text); sub.style.overflow = "hidden"; sub.style.textOverflow = "ellipsis";
+        mid.appendChild(sub);
+        box.appendChild(mid);
+        box.appendChild(nEl("div", "idn-time", "now"));
     }
-    // Sizes go in our own stylesheet, not on <html style>: Discord rewrites that attribute
-    // (font scaling, saturation), which would wipe them and drop the dock to the top.
-    function dockSizeVars() {
-        var b = dock.base, h = b + DOCK.floor + DOCK.pad;
-        var css = "html{--idiscord-dock-base:" + b + "px;--idiscord-dock-h:" + h + "px;--idiscord-dock-pad:" + DOCK.pad +
-            "px;--idiscord-dock-floor:" + DOCK.floor + "px;--idiscord-dock-gap:" + Math.round(b * DOCK.gapFrac) +
-            "px;--idiscord-dock-margin:" + DOCK.margin + "px;--idiscord-dock-space:" + (h + DOCK.margin * 2) + "px}";
-        if (!dock.vars) { dock.vars = document.createElement("style"); dock.vars.id = "idiscord-dock-vars"; }
-        if (dock.vars.textContent !== css) dock.vars.textContent = css;
-        if (!dock.vars.isConnected) document.head.appendChild(dock.vars);
+    function notchShowPeek(p) {
+        if (notch.mode === "open") return;
+        notch.peek = p;
+        notchFillPeek(p);
+        notchSetMode("peek");
+        clearTimeout(notch.peekT);
+        notch.peekT = setTimeout(function () { notch.peek = null; if (notch.mode === "peek") notchRefresh(); }, 5000);
     }
 
-    function startDock() {
-        if (dock.on || typeof document === "undefined" || !document.body) return;
-        dock.on = true;
-        dock.rendered = false;
-        var root = document.documentElement;
-        dock.base = DOCK.base;
-        dockSizeVars();
-        dock.style = document.createElement("style");
-        dock.style.id = "idiscord-dock-style";
-        dock.style.textContent = DOCK_CSS;
-        document.head.appendChild(dock.style);
+    function notchFillOpen() {
+        var box = notch.open;
+        box.textContent = "";
+        var head = nEl("div", "idn-head");
+        var tabs = nEl("div", "idn-tabs"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Show");
+        [["friends", "Friends"], ["servers", "Servers"]].forEach(function (t) {
+            var b = nEl("button", "idn-tab", t[1]); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", notch.tab === t[0] ? "true" : "false");
+            b.addEventListener("click", function (e) { e.stopPropagation(); notch.tab = t[0]; notchRefresh(); });
+            tabs.appendChild(b);
+        });
+        var x = nEl("button", "idn-x"); x.setAttribute("aria-label", "Close");
+        x.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg>';
+        x.addEventListener("click", function (e) { e.stopPropagation(); notchClose(); });
+        head.appendChild(tabs); head.appendChild(x);
+        box.appendChild(head);
+        if (notch.tab === "servers") notchFillServers(box); else notchFillFriends(box);
+    }
+    function notchRow(avatar, name, sub, right, onOpen, square) {
+        var row = nEl("button", "idn-row");
+        row.appendChild(nAvatar(avatar, name, 36, square));
+        var mid = nEl("div", "idn-grow");
+        mid.appendChild(nEl("div", "idn-name", name));
+        if (sub) { var s = nEl("div", "idn-sub", sub); s.style.overflow = "hidden"; s.style.textOverflow = "ellipsis"; mid.appendChild(s); }
+        row.appendChild(mid);
+        if (right) row.appendChild(right);
+        row.addEventListener("click", function (e) { e.stopPropagation(); onOpen(); });
+        return row;
+    }
+    function notchFillFriends(box) {
+        var dms = notchDMs(6);
+        if (!notch.current || !dms.some(function (d) { return d.id === notch.current; })) notch.current = dms[0] ? dms[0].id : null;
+        if (!dms.length) box.appendChild(nEl("div", "idn-empty", "No direct messages yet."));
+        dms.forEach(function (d) {
+            var sub = d.typing.length ? (d.typing.length > 1 ? "Several people are typing" : d.typing[0] + " is typing") :
+                d.mentions ? d.mentions + (d.mentions === 1 ? " new message" : " new messages") : d.last;
+            var right = d.mentions ? nBadge(d.mentions) : d.typing.length ? nTyping() : null;
+            var row = notchRow(d.avatar, d.name, sub, right, function () { notchClose(); navigatePath("/channels/@me/" + d.id); });
+            if (d.id === notch.current) row.setAttribute("data-current", "");
+            // Hovering a row picks who the reply goes to.
+            row.addEventListener("mouseenter", function () {
+                if (notch.current === d.id) return;
+                notch.current = d.id;
+                Array.prototype.forEach.call(box.querySelectorAll(".idn-row[data-current]"), function (n) { n.removeAttribute("data-current"); });
+                row.setAttribute("data-current", "");
+                var inp = box.querySelector(".idn-input input"); if (inp) inp.placeholder = "Reply to " + d.name;
+            });
+            box.appendChild(row);
+        });
+        var cur = dms.filter(function (d) { return d.id === notch.current; })[0];
+        if (!cur) return;
+        var form = nEl("form", "idn-input");
+        var label = nEl("label", null, "Reply"); label.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)";
+        var input = nEl("input"); input.placeholder = "Reply to " + cur.name; input.id = "idn-reply"; label.htmlFor = "idn-reply";
+        input.value = notch.draft || "";
+        input.addEventListener("input", function () { notch.draft = input.value; });
+        var send = nEl("button", "idn-send"); send.type = "submit"; send.setAttribute("aria-label", "Send");
+        send.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>';
+        form.addEventListener("submit", function (e) {
+            e.preventDefault(); e.stopPropagation();
+            var text = input.value.trim();
+            if (!text || !notch.current) return;
+            var go = notchSender();
+            if (!go) { toast("Couldn't send from here. Opening the conversation instead."); notchClose(); navigatePath("/channels/@me/" + notch.current); return; }
+            try { go(notch.current, text); notch.draft = ""; input.value = ""; toast("Sent"); }
+            catch (err) { fail("notchSend", err); toast("Couldn't send that message."); }
+        });
+        form.appendChild(label); form.appendChild(input); form.appendChild(send);
+        box.appendChild(form);
+        if (notch.focusReply) { notch.focusReply = false; setTimeout(function () { try { input.focus(); } catch (_) {} }, 60); }
+    }
+    function notchFillServers(box) {
+        var all = guildModel().items.filter(function (it) { return it.type === "guild"; });
+        var q = (notch.query || "").toLowerCase();
+        var list = q ? all.filter(function (g) { return g.name.toLowerCase().indexOf(q) !== -1; }) :
+            all.slice().sort(function (a, b) { return (b.mentions > 0) - (a.mentions > 0) || (b.unread - a.unread); });
+        list.slice(0, 6).forEach(function (g) {
+            var sub = g.mentions ? g.mentions + (g.mentions === 1 ? " mention" : " mentions") : g.unread ? "New messages" : "No new messages";
+            var right = g.mentions ? nBadge(g.mentions) : g.unread ? nEl("div", "idn-dot") : null;
+            box.appendChild(notchRow(g.icon, g.name, sub, right, function () { notchClose(); openGuild(g.id); }, true));
+        });
+        if (!list.length) box.appendChild(nEl("div", "idn-empty", q ? "No servers match." : "You're not in any servers yet."));
+        var form = nEl("form", "idn-input");
+        var label = nEl("label", null, "Find a server"); label.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)";
+        var input = nEl("input"); input.placeholder = "Find a server"; input.id = "idn-find"; label.htmlFor = "idn-find";
+        input.value = notch.query || "";
+        input.addEventListener("input", function () {
+            notch.query = input.value;
+            notchFillOpen();
+            notch.shape.style.height = notch.open.scrollHeight + "px";
+            var again = notch.open.querySelector("#idn-find"); if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
+        });
+        form.addEventListener("submit", function (e) { e.preventDefault(); e.stopPropagation(); if (list[0]) { notchClose(); openGuild(list[0].id); } });
+        form.appendChild(label); form.appendChild(input);
+        box.appendChild(form);
+    }
 
-        dock.root = dockEl("div"); dock.root.id = "idiscord-dock";
-        dock.bar = dockEl("div"); dock.bar.id = "idiscord-dock-bar";
-        dock.bar.setAttribute("role", "toolbar"); dock.bar.setAttribute("aria-label", "Dock");
-        dock.label = dockEl("div"); dock.label.id = "idiscord-dock-label"; dock.label.setAttribute("aria-hidden", "true");
-        dock.root.appendChild(dock.bar); dock.root.appendChild(dock.label);
-        dock.home = dockMakeItem("home", "home");
-        dock.sep = dockEl("div", "idiscord-dock-sep");
-        dock.bar.appendChild(dock.home.el); dock.bar.appendChild(dock.sep);
+    function notchOpen(channelId) {
+        clearTimeout(notch.peekT);
+        notch.peek = null;
+        notch.tab = "friends";
+        notch.query = "";
+        if (channelId) { notch.current = channelId; notch.focusReply = true; }
+        notchSetMode("open");
+    }
+    function notchClose() {
+        if (!notch.root) return;
+        notch.mode = "rest";
+        notchRefresh();
+    }
 
-        dock.bar.addEventListener("mousemove", function (e) { dock.mouseX = e.clientX; dockKick(); });
-        dock.bar.addEventListener("mouseleave", function () { dock.mouseX = null; dockKick(); });
-        dock.root.addEventListener("mouseenter", function () { dock.over = true; clearTimeout(dock.hideT); });
-        dock.root.addEventListener("mouseleave", function () { dock.over = false; if (dockAuto()) { clearTimeout(dock.hideT); dock.hideT = setTimeout(dockMaybeHide, 450); } });
-        dock.onMove = function (e) { dockAutoMove(e); };
-        document.addEventListener("mousemove", dock.onMove, true);
-        dockAutoApply();
+    function startNotch() {
+        if (notch.on || typeof document === "undefined" || !document.body) return;
+        notch.on = true;
+        notch.style = document.createElement("style");
+        notch.style.id = "idiscord-notch-style";
+        notch.style.textContent = NOTCH_CSS;
+        document.head.appendChild(notch.style);
+        var root = nEl("div"); root.id = "idiscord-notch"; root.setAttribute("data-mode", "rest");
+        var shape = nEl("div", "idn-shape");
+        shape.setAttribute("role", "button"); shape.setAttribute("aria-label", "Quick messages"); shape.tabIndex = 0;
+        var clip = nEl("div", "idn-clip");
+        notch.live = nEl("div", "idn-part idn-live");
+        notch.peekBox = nEl("div", "idn-part idn-peek");
+        notch.open = nEl("div", "idn-part idn-open");
+        clip.appendChild(notch.live); clip.appendChild(notch.peekBox); clip.appendChild(notch.open);
+        shape.appendChild(clip); root.appendChild(shape);
+        document.body.appendChild(root);
+        notch.root = root; notch.shape = shape;
+        shape.addEventListener("click", function () {
+            if (notch.mode === "open") return;
+            notchOpen(notch.mode === "peek" && notch.peek ? notch.peek.channelId : null);
+        });
+        shape.addEventListener("keydown", function (e) { if ((e.key === "Enter" || e.key === " ") && notch.mode !== "open" && e.target === shape) { e.preventDefault(); notchOpen(); } });
+        notch.away = function (e) { if (notch.mode === "open" && !root.contains(e.target)) notchClose(); };
+        notch.esc = function (e) { if (e.key === "Escape" && notch.mode === "open") { e.stopPropagation(); notchClose(); } };
+        document.addEventListener("mousedown", notch.away, true);
+        document.addEventListener("keydown", notch.esc, true);
 
-        root.setAttribute("data-idiscord-dock", "on");
-        dockMount();
-        dockRender();
-        dockKick();
-
-        // Keep it in place (Discord sometimes rebuilds its layout) and up to date.
+        // New direct messages pop the notch out for a moment.
+        notch.onMessage = function (action) {
+            try {
+                var m = action && action.message;
+                if (!m || action.optimistic) return;
+                var chId = action.channelId || m.channel_id;
+                var ch = findStore("ChannelStore"); ch = ch && ch.getChannel ? ch.getChannel(chId) : null;
+                if (!ch || (ch.type !== 1 && ch.type !== 3)) return;
+                if (m.author && m.author.id === notchMe()) return;
+                var sel = findStore("SelectedChannelStore");
+                if (sel && sel.getChannelId && sel.getChannelId() === chId && document.hasFocus()) return;
+                var users = findStore("UserStore");
+                var author = users && users.getUser && m.author ? users.getUser(m.author.id) || m.author : m.author;
+                var name = ch.type === 3 ? (ch.name ? notchUserName(author) + " in " + ch.name : notchUserName(author)) : notchUserName(author);
+                notchShowPeek({ channelId: chId, name: name, avatar: notchAvatar(author, 64), text: notchPreview(m) });
+            } catch (e) { fail("notchMessage", e); }
+        };
+        if (typeof api !== "undefined" && api && api.flux) api.flux.on("MESSAGE_CREATE", notch.onMessage);
         var pending = false;
-        function soon() { if (pending) return; pending = true; setTimeout(function () { pending = false; if (dock.on) { dockMount(); dockRender(); } }, 50); }
-        dock.mo = new MutationObserver(function () {
-            if (!dock.on) return;
-            if (!dock.host || !dock.host.isConnected || dock.root.parentNode !== dock.host) soon();
-            else if (!dock.padT) dock.padT = setTimeout(function () { dock.padT = 0; try { dockPadScrollers(); } catch (_) {} }, 300);
-        });
-        dock.mo.observe(document.body, { childList: true, subtree: true });
-        dock.watch = setInterval(function () { if (!dock.on) return; dockSizeVars(); if (!dock.style.isConnected) document.head.appendChild(dock.style); dockMount(); if (!dock.unsub.length) dockSubscribe(soon); dockRender(); }, 2000);
-        dock.onResize = function () { if (dock.on) dockFit(dock.items.size + 1); };
-        window.addEventListener("resize", dock.onResize);
-        dockSubscribe(soon);
-        log("dock on");
+        notch.changed = function () { if (pending) return; pending = true; setTimeout(function () { pending = false; notchRefresh(); }, 120); };
+        notchSubscribe();
+        notch.watch = setInterval(function () { if (notch.on) { notchSubscribe(); if (!notch.root.isConnected) document.body.appendChild(notch.root); if (!notch.style.isConnected) document.head.appendChild(notch.style); } }, 2000);
+        notchRefresh();
+        log("notch on");
     }
-    function dockSubscribe(cb) {
-        ["SortedGuildStore", "GuildStore", "GuildReadStateStore", "SelectedGuildStore"].forEach(function (n) {
+    function notchSubscribe() {
+        ["TypingStore", "ReadStateStore", "ChannelStore", "SelectedChannelStore"].forEach(function (n) {
             var st = findStore(n);
-            if (st && st.addChangeListener && !dock.unsub.some(function (u) { return u.store === st; })) {
-                st.addChangeListener(cb);
-                dock.unsub.push({ store: st, cb: cb });
+            if (st && st.addChangeListener && !notch.unsub.some(function (u) { return u.store === st; })) {
+                st.addChangeListener(notch.changed);
+                notch.unsub.push({ store: st });
             }
         });
     }
-    function stopDock() {
-        if (!dock.on) return;
-        dock.on = false;
-        clearInterval(dock.watch);
-        if (dock.mo) dock.mo.disconnect();
-        if (dock.onResize) window.removeEventListener("resize", dock.onResize);
-        if (dock.onMove) document.removeEventListener("mousemove", dock.onMove, true);
-        clearTimeout(dock.hideT);
-        document.documentElement.removeAttribute("data-idiscord-dock-auto");
-        if (dock.raf) cancelAnimationFrame(dock.raf);
-        dock.raf = 0;
-        dockStackClose();
-        dock.unsub.forEach(function (u) { try { u.store.removeChangeListener(u.cb); } catch (_) {} });
-        dock.unsub = [];
-        if (dock.root) dock.root.remove();
-        if (dock.host) dock.host.removeAttribute("data-idiscord-dock-host");
-        if (dock.page) dock.page.removeAttribute("data-idiscord-dock-page");
-        Array.prototype.forEach.call(document.querySelectorAll("[data-idiscord-dock-pad]"), function (n) { n.removeAttribute("data-idiscord-dock-pad"); });
-        if (dock.pageRO) dock.pageRO.disconnect();
-        dock.host = dock.page = dock.pageRO = null; dock.placed = null;
-        if (dock.style) dock.style.remove();
-        dock.root = dock.bar = dock.label = dock.home = dock.sep = dock.style = null;
-        dock.items = new Map(); dock.lastMentions = {}; dock.stack = null; dock.mouseX = null; dock.hovered = null;
-        document.documentElement.removeAttribute("data-idiscord-dock");
-        if (dock.vars) dock.vars.remove();
-        dock.vars = null;
+    function stopNotch() {
+        if (!notch.on) return;
+        notch.on = false;
+        clearInterval(notch.watch); clearTimeout(notch.peekT);
+        notch.unsub.forEach(function (u) { try { u.store.removeChangeListener(notch.changed); } catch (_) {} });
+        notch.unsub = [];
+        if (typeof api !== "undefined" && api && api.flux && notch.onMessage) api.flux.off("MESSAGE_CREATE", notch.onMessage);
+        document.removeEventListener("mousedown", notch.away, true);
+        document.removeEventListener("keydown", notch.esc, true);
+        if (notch.root) notch.root.remove();
+        if (notch.style) notch.style.remove();
+        notch.root = notch.style = null; notch.mode = "rest";
     }
-    function applyDock(s) {
-        try { if (s.enabled && s.dock) { startDock(); dockAutoApply(); } else stopDock(); } catch (e) { fail("dock", e); }
+    // The notch belongs to full screen, where the top edge is free; in a window it would sit on
+    // Discord's title bar.
+    function applyNotch(s) {
+        try { if (s.enabled && s.notch && isFullScreen()) startNotch(); else stopNotch(); } catch (e) { fail("notch", e); }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1127,6 +930,7 @@
             fsBar.gapChecked = false;
         }
         fsBar.on = want && !!fsBar.bar;
+        try { applyNotch(store.all()); } catch (_) {}
         var nf = null; try { nf = native && native.isFullScreen ? native.isFullScreen() : "no bridge"; } catch (_) { nf = "error"; }
         fsBar.status = "setting " + !!store.all().fullScreen + ", window " + nf + ", size " + window.outerWidth + "x" + window.outerHeight +
             " / screen " + (typeof screen !== "undefined" ? screen.width + "x" + screen.height : "?") + ", bar " +
@@ -1147,7 +951,9 @@
         document.addEventListener("mousemove", function (e) {
             if (!fsBar.on) return;
             var inBar = fsBar.bar && fsBar.bar.contains(e.target);
-            if (e.clientY <= 3 || inBar) fsPeek(true);
+            var atNotch = false;
+            if (notch.root && e.clientY <= 40) { var nr = notch.shape.getBoundingClientRect(); atNotch = e.clientX >= nr.left - 24 && e.clientX <= nr.right + 24; }
+            if ((e.clientY <= 3 && !atNotch) || inBar) fsPeek(true);
             else if (document.documentElement.hasAttribute("data-idiscord-titlebar-peek")) fsPeek(false);
         }, true);
         fsBar.timer = setInterval(function () { try { fsUpdate(); } catch (_) {} }, 2000);
@@ -1264,7 +1070,7 @@
             if (!root || !document.head) return;
             var s = store.all();
             applyPerformance(s);
-            applyDock(s);
+            applyNotch(s);
             try { startFullScreenBar(); fsUpdate(); } catch (e) { fail("fullScreenBar", e); }
             var level = perfLevel();
             var theme = null;
@@ -2880,28 +2686,18 @@
                 h(Heading, null, "Window"),
                 h(Group, null, h(Row, {
                     title: "Open in full screen",
-                    description: "Discord fills the whole screen when it starts, and its title bar slides down when you move the pointer to the top. Press F11 to switch at any time.",
+                    description: "Discord fills the whole screen when it starts, and its title bar slides down when you move the pointer to the top edge, either side of the notch. Press F11 to switch at any time.",
                     control: h(Toggle, { checked: settings.fullScreen, onChange: function (v) {
                         update("fullScreen", v);
                         try { if (native && native.setFullScreen) native.setFullScreen(v); } catch (_) {}
                     } })
                 })),
 
-                h(Heading, null, "Dock"),
+                h(Heading, null, "Notch"),
                 h(Group, null, h(Row, {
-                    title: "Dock",
-                    description: "Discord and your servers sit in a dock along the bottom, like the Mac. Replaces the server column.",
-                    control: h(Toggle, { checked: settings.dock, onChange: function (v) { update("dock", v); } })
-                }),
-                h(Row, {
-                    title: "Automatically hide and show the dock",
-                    description: "The dock waits below the bottom edge. Move the pointer to the bottom of the screen to bring it up.",
-                    control: h(Toggle, { checked: settings.dockAutoHide, onChange: function (v) { update("dockAutoHide", v); } })
-                }),
-                h(Row, {
-                    title: "Magnification",
-                    description: "Icons grow as the pointer passes over them.",
-                    control: h(Toggle, { checked: settings.dockMagnify, onChange: function (v) { update("dockMagnify", v); } })
+                    title: "Notch",
+                    description: "A notch at the top of the screen in full screen, like a MacBook. It shows who's typing to you and new direct messages; click it for quick replies and servers.",
+                    control: h(Toggle, { checked: settings.notch, onChange: function (v) { update("notch", v); } })
                 })),
 
                 h(Heading, null, "Theme files"),
@@ -3821,9 +3617,9 @@
         applyAppearance: applyAppearance, reloadThemes: reloadThemes,
         perfLevel: perfLevel,
         _lensMaps: lensMaps,
-        _dockTargetSize: dockTargetSize,
-        _dockModel: function () { return dockModel(); },
-        _dock: function () { return dock; },
+        _notchPreview: notchPreview,
+        _guildModel: function () { return guildModel(); },
+        _notch: function () { return notch; },
         _liquid: function () { return liquid; },
         definePlugin: definePlugin,
         _beginCommunity: beginCommunity,

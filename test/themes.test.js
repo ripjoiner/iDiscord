@@ -146,20 +146,18 @@ const appearance = section.buildLayout().find(e => e.key === "idiscord_appearanc
 assert.strictEqual(appearance.useTitle(), "Appearance");
 const Page = appearance.buildLayout()[0].buildLayout()[0].buildLayout()[0].Component;
 const out = renderToString(React.createElement(Page));
-for (const text of ["Liquid Glass", "Stock Discord", "Dusk", "Lagoon", "Graphite", "Liquid glass", "Dock", "Magnification", "Reduce transparency", "Reload themes"]) {
+for (const text of ["Liquid Glass", "Stock Discord", "Dusk", "Lagoon", "Graphite", "Liquid glass", "Notch", "Open in full screen", "Reduce transparency", "Reload themes"]) {
     assert.ok(out.includes(text), "appearance page shows " + text);
 }
 assert.ok(renderToString(appearance.icon()).includes("<svg"));
 console.log("themes (load, apply, switch, appearance page): OK");
 
-// ---- dock: magnification curve
+// ---- notch: one-line message previews
 {
-    const t = mod._dockTargetSize;
-    assert.strictEqual(t(null, 44, 2, 6), 44, "pointer away: rest size");
-    assert.strictEqual(t(0, 44, 2, 6), 88, "under the pointer: peak size");
-    assert.strictEqual(t(44 * 6, 44, 2, 6), 44, "past the reach: rest size");
-    let prev = 89;
-    for (let d = 0; d <= 44 * 6; d += 11) { const v = t(d, 44, 2, 6); assert.ok(v <= prev && v >= 44, "falls off smoothly"); prev = v; }
-    assert.strictEqual(t(-50, 44, 2, 6), t(50, 44, 2, 6), "symmetric");
-    assert.ok(Math.abs(t(44 * 3, 44, 2, 6) - 44 * 1.382) < 0.01, "golden-ratio step at half reach");
+    const t = mod._notchPreview;
+    assert.strictEqual(t({ content: "  hey\n there  " }), "hey there", "whitespace folded to one line");
+    assert.strictEqual(t({ content: "", attachments: [{}] }), "Sent an attachment");
+    assert.strictEqual(t({ content: "", embeds: [{}] }), "Sent a link");
+    assert.strictEqual(t({ content: "x".repeat(200) }).length, 140, "long messages are cut");
+    assert.strictEqual(t(null), "");
 }

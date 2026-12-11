@@ -1,6 +1,8 @@
-## The dock hides itself
+## The notch
 
-- The dock now waits below the bottom edge of the screen, so your message box stays exactly where Discord puts it.
-- Move the pointer to the bottom of the screen and the dock slides up. Move away and it slides back down.
-- When a server mentions you, the dock pops up for a moment and the server bounces.
-- Prefer it always visible? Turn off "Automatically hide and show the dock" in iDiscord > Appearance > Dock.
+- A MacBook-style notch now sits at the top of the screen in full screen.
+- It shows who's typing to you and your unread direct messages, and pops out when a new DM arrives.
+- Click it for your recent DMs with a reply box, so you can answer without leaving the channel you're in. Switch to Servers to jump to any server.
+- The dock is gone, and your servers are back in the column on the left.
+- The title bar still slides down from the top edge, either side of the notch.
+- Turn the notch off in iDiscord > Appearance > Notch.

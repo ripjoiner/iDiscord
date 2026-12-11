@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+- The notch: a MacBook-style notch at the top of the screen in full screen. It shows who's typing to you and your unread DMs, and pops out with new direct messages. Click it for quick DMs with a reply box, or switch to Servers to jump to a server.
+- The dock is gone, and your servers are back in Discord's own column on the left.
+- In full screen, the title bar slides down from the top edge either side of the notch.
+
 ## 0.6.0
 - The dock hides and shows itself, like the Mac's "Automatically hide and show the Dock". It rests below the bottom edge, so the message box stays where Discord puts it; move the pointer to the bottom of the screen to bring it up. A mention pops it up for a moment and bounces the server.
 - Turn it off in Appearance > Dock to keep the dock always visible.
