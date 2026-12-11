@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.6
+- Mac launcher: works with Discord's newer Mac app, where /Applications/Discord.app is only a launcher and the real app is in ~/Library/Application Support/discord. It picks the newest version, and says so when macOS blocks access instead of showing Discord as installed.
+- Launcher says Mac instead of PC on a Mac.
+
 ## 0.9.5
 - iDiscord Badges checks the badge list every time Discord starts (and every hour after), so new badges show up after a restart.
 

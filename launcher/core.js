@@ -23,9 +23,9 @@ const os = require("os");
 // On Windows each Discord lives in %LOCALAPPDATA%\<folder>\app-x.y.z; on a Mac it is an app
 // bundle such as /Applications/Discord.app.
 const CHANNELS = [
-    { id: "stable", name: "Discord", folder: "Discord", exe: "Discord.exe", mac: "Discord" },
-    { id: "ptb", name: "Discord PTB", folder: "DiscordPTB", exe: "DiscordPTB.exe", mac: "Discord PTB" },
-    { id: "canary", name: "Discord Canary", folder: "DiscordCanary", exe: "DiscordCanary.exe", mac: "Discord Canary" }
+    { id: "stable", name: "Discord", folder: "Discord", exe: "Discord.exe", mac: "Discord", macData: "discord" },
+    { id: "ptb", name: "Discord PTB", folder: "DiscordPTB", exe: "DiscordPTB.exe", mac: "Discord PTB", macData: "discordptb" },
+    { id: "canary", name: "Discord Canary", folder: "DiscordCanary", exe: "DiscordCanary.exe", mac: "Discord Canary", macData: "discordcanary" }
 ];
 
 // IDISCORD_TEST_* point everything at a fake install for tests.
@@ -58,8 +58,39 @@ function compareVersions(a, b) {
     return 0;
 }
 
+// Newer Discord for Mac: /Applications/Discord.app is only a small launcher (no app.asar). It
+// installs the real app into ~/Library/Application Support/discord/app-<version>/Discord.app,
+// and each Discord update adds a new app-<version> folder. Newest first.
+// -> { res } | { blocked: true } (macOS refused to list the folder) | null
+function macHostResources(ch) {
+    const base = path.join(home(), "Library", "Application Support", ch.macData);
+    let names;
+    try { names = fs.readdirSync(base); } catch (e) {
+        return e && (e.code === "EPERM" || e.code === "EACCES") ? { blocked: true, folder: base } : null;
+    }
+    const versions = names.filter(n => /^app-\d+(\.\d+)*$/.test(n)).sort(compareVersions).reverse();
+    for (const v of versions) {
+        let bundles = [];
+        try { bundles = fs.readdirSync(path.join(base, v)).filter(n => /\.app$/.test(n)); } catch (_) { continue; }
+        bundles.sort((a, b) => (b === ch.mac + ".app") - (a === ch.mac + ".app"));   // the expected name first
+        for (const b of bundles) {
+            const res = path.join(base, v, b, "Contents", "Resources");
+            if (fs.existsSync(path.join(res, "app.asar")) || fs.existsSync(path.join(res, "_app.asar"))) return { res };
+        }
+    }
+    return null;
+}
+
+function macResources(ch) {
+    const app = macBundle(ch);
+    if (!app) return null;
+    const res = path.join(app, "Contents", "Resources");
+    if (fs.existsSync(path.join(res, "app.asar")) || fs.existsSync(path.join(res, "_app.asar"))) return { res };   // older Discord
+    return macHostResources(ch) || { launcherOnly: true };
+}
+
 function resourcesDir(ch) {
-    if (isMac()) { const app = macBundle(ch); return app ? path.join(app, "Contents", "Resources") : null; }
+    if (isMac()) { const m = macResources(ch); return m && m.res ? m.res : null; }
     const root = path.join(localAppData(), ch.folder);
     if (!fs.existsSync(root)) return null;
     const apps = fs.readdirSync(root).filter(n => /^app-\d+(\.\d+)*$/.test(n)).sort(compareVersions);
@@ -107,6 +138,17 @@ function explainMacPermission(err, ch) {
 function scan() {
     return CHANNELS.map(ch => {
         const out = { id: ch.id, name: ch.name, present: false, state: "missing", version: null, managed: false, running: false };
+        if (isMac()) {
+            const m = macResources(ch);
+            if (!m) return out;
+            if (!m.res) {
+                // Discord is there, but its real app isn't reachable (yet).
+                out.present = true;
+                out.state = m.blocked ? "blocked" : "not-set-up";
+                out.running = isRunning(ch);
+                return out;
+            }
+        }
         const res = resourcesDir(ch);
         if (!res) return out;
         out.present = true;

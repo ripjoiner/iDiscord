@@ -1,3 +1,9 @@
+const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent || "");
+const DEVICE = IS_MAC ? "Mac" : "PC";
+document.addEventListener("DOMContentLoaded", () => {
+    const t = document.querySelector(".tagline");
+    if (t) t.textContent = "A calmer, faster Discord for " + (IS_MAC ? "Mac." : "Windows.");
+});
 // iDiscord Launcher page. Everything that touches files goes through window.launcher (preload.js).
 "use strict";
 
@@ -22,7 +28,7 @@ function cmp(a, b) {
 
 // What each Discord needs: "update", "install", "repair", "ok" or "none".
 function need(app) {
-    if (!app.present || app.state === "missing" || app.state === "other-mod") return "none";
+    if (!app.present || app.state === "missing" || app.state === "other-mod" || app.state === "blocked" || app.state === "not-set-up") return "none";
     if (app.state === "not-installed") return "install";
     if (app.state === "broken") return "repair";
     if (state.latest && (!app.version || cmp(app.version, state.latest) < 0)) return "update";
@@ -32,8 +38,11 @@ function need(app) {
 
 function statusOf(app) {
     const n = need(app);
-    if (!app.present) return ["Not on this PC", ""];
+    if (!app.present) return ["Not on this " + DEVICE, ""];
     if (app.state === "other-mod") return ["Another mod is installed", ""];
+    if (app.state === "blocked") return ["macOS is blocking access. Allow Full Disk Access for iDiscord Launcher in System Settings > Privacy & Security, then reopen it.", "bad"];
+    if (app.state === "not-set-up") return ["Open " + app.name + " once and sign in, then come back", ""];
+    if (app.state === "missing") return ["Couldn't find " + app.name + "'s files", "bad"];
     if (app.state === "not-installed") return ["Not installed", ""];
     if (n === "repair") return ["Needs repair", "bad"];
     if (n === "update") return ["Installed" + (app.version ? " · " + app.version : "") + " · update ready", "ready"];
@@ -47,7 +56,7 @@ function renderHome() {
     if (!present.length) {
         const e = document.createElement("div");
         e.className = "empty";
-        e.textContent = "Discord isn't installed on this PC. Install Discord from discord.com, open it once, then come back here.";
+        e.textContent = "Discord isn't installed on this " + DEVICE + ". Install Discord from discord.com, open it once, then come back here.";
         list.appendChild(e);
     }
     for (const app of state.apps) {
@@ -91,6 +100,7 @@ function renderHome() {
     if (!present.length) { primary.disabled = true; primary.textContent = "Discord not found"; }
     else if (toUpdate.length) { primary.disabled = false; primary.textContent = "Update everywhere"; primary.onclick = () => run("install", toUpdate); }
     else if (!installed.length && toInstall.length) { primary.disabled = false; primary.textContent = "Install iDiscord"; primary.onclick = () => run("install", toInstall); }
+    else if (!installed.length) { primary.disabled = true; primary.textContent = "Nothing to install yet"; }
     else { primary.disabled = true; primary.textContent = "Everything is up to date"; }
     $("uninstallAll").hidden = !installed.length;
 
