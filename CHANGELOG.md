@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.9
+- Full screen: the space Discord kept for its hidden title bar is given back to the app.
+
 ## 0.5.8
 - Finds Discord's title bar in more layouts for full screen. Developer mode shows full screen details on the About page.
 

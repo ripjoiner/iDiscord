@@ -972,6 +972,10 @@
     var FS_CSS = [
         'html[data-idiscord-full="on"] [data-idiscord-titlebar]{position:fixed!important;top:0;left:0;right:0;z-index:1001;transform:translateY(-100%);transition:transform .22s cubic-bezier(.2,.8,.2,1),box-shadow .22s;',
         'background:var(--idiscord-fsbar-bg,rgba(30,30,36,.72))!important;-webkit-backdrop-filter:blur(18px) saturate(1.6);backdrop-filter:blur(18px) saturate(1.6)}',
+        // Discord reserves the bar's height for the layout below it; give that space back.
+        'html[data-idiscord-full="on"],html[data-idiscord-full="on"] [data-idiscord-titlebar-host]{--custom-app-top-bar-height:0px!important}',
+        'html[data-idiscord-full="on"] [data-idiscord-titlebar]{min-height:var(--idiscord-bar-h,32px)!important;height:var(--idiscord-bar-h,32px)!important}',
+        'html[data-idiscord-full="on"] [data-idiscord-titlebar-host][data-idiscord-gap]{margin-top:calc(var(--idiscord-gap) * -1)!important;height:calc(100% + var(--idiscord-gap))!important}',
         'html[data-idiscord-full="on"][data-idiscord-titlebar-peek] [data-idiscord-titlebar]{transform:none;box-shadow:0 1px 0 rgba(255,255,255,.08),0 8px 24px rgba(0,0,0,.25)}',
         'html[data-idiscord-full="on"][data-idiscord-theme="daylight-glass"] [data-idiscord-titlebar]{--idiscord-fsbar-bg:rgba(250,250,252,.78)}'
     ].join("\n");
@@ -1017,19 +1021,42 @@
                 // Measure with the bar back in the page, then mark it.
                 root.removeAttribute("data-idiscord-full");
                 if (fsBar.bar) fsBar.bar.removeAttribute("data-idiscord-titlebar");
+                if (fsBar.host) { fsBar.host.removeAttribute("data-idiscord-titlebar-host"); fsBar.host.removeAttribute("data-idiscord-gap"); }
                 fsBar.bar = findTitleBar();
-                if (fsBar.bar) fsBar.bar.setAttribute("data-idiscord-titlebar", "");
+                fsBar.host = fsBar.bar ? fsBar.bar.parentElement : null;
+                if (fsBar.bar) {
+                    var bh = Math.round(fsBar.bar.getBoundingClientRect().height) || 32;
+                    fsBar.bar.setAttribute("data-idiscord-titlebar", "");
+                    fsBar.bar.style.setProperty("--idiscord-bar-h", bh + "px");
+                    fsBar.host.setAttribute("data-idiscord-titlebar-host", "");
+                }
+                fsBar.gapChecked = false;
             }
             if (fsBar.bar) root.setAttribute("data-idiscord-full", "on");
+            // If something still holds the bar's space open, pull the layout up by that much.
+            if (fsBar.bar && fsBar.host && !fsBar.gapChecked) {
+                fsBar.gapChecked = true;
+                var hostTop = fsBar.host.getBoundingClientRect().top, top = Infinity;
+                for (var k = fsBar.host.firstElementChild; k; k = k.nextElementSibling) {
+                    if (k === fsBar.bar || k.offsetParent === null) continue;
+                    var kr = k.getBoundingClientRect();
+                    if (kr.height > 0) top = Math.min(top, kr.top);
+                }
+                var gap = isFinite(top) ? Math.round(top - hostTop) : 0;
+                if (gap > 2 && gap <= 80) { fsBar.host.style.setProperty("--idiscord-gap", gap + "px"); fsBar.host.setAttribute("data-idiscord-gap", ""); }
+                fsBar.gap = gap;
+            }
         } else {
             root.removeAttribute("data-idiscord-full");
             root.removeAttribute("data-idiscord-titlebar-peek");
+            if (fsBar.host) fsBar.host.removeAttribute("data-idiscord-gap");
+            fsBar.gapChecked = false;
         }
         fsBar.on = want && !!fsBar.bar;
         var nf = null; try { nf = native && native.isFullScreen ? native.isFullScreen() : "no bridge"; } catch (_) { nf = "error"; }
         fsBar.status = "setting " + !!store.all().fullScreen + ", window " + nf + ", size " + window.outerWidth + "x" + window.outerHeight +
             " / screen " + (typeof screen !== "undefined" ? screen.width + "x" + screen.height : "?") + ", bar " +
-            (fsBar.bar ? "found (" + ((fsBar.info && fsBar.info.found) || "kept") + ")" : "not found" + (fsBar.info ? " (" + fsBar.info.buttons + " buttons, " + fsBar.info.path.join(" > ") + ")" : ""));
+            (fsBar.bar ? "found (" + ((fsBar.info && fsBar.info.found) || "kept") + "), gap " + (fsBar.gap || 0) : "not found" + (fsBar.info ? " (" + fsBar.info.buttons + " buttons, " + fsBar.info.path.join(" > ") + ")" : ""));
         if (fsBar.lastStatus !== fsBar.status) { fsBar.lastStatus = fsBar.status; log("full screen: " + fsBar.status); }
     }
     function fsPeek(show) {
