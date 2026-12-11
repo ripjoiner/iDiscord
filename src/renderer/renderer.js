@@ -575,7 +575,33 @@
         '.idn-input{display:flex;gap:8px;margin-top:8px}',
         '.idn-input input{flex:1;height:40px;border:0;border-radius:20px;background:rgba(255,255,255,.1);color:#fff;font:13px var(--font-primary,system-ui);padding:0 16px;outline:none;min-width:0}',
         '.idn-input input::placeholder{color:#9a96aa}',
-        '.idn-send{width:40px;height:40px;border:0;border-radius:50%;background:#5865f2;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex:none}'
+        '.idn-send{width:40px;height:40px;border:0;border-radius:50%;background:#5865f2;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex:none}',
+        // Live Activities
+        '#idiscord-notch[data-mode="live"][data-act] .idn-shape{width:240px}',
+        '.idn-live.idn-split{justify-content:space-between;color:#fff}',
+        '.idn-side{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}',
+        '.idn-green{color:#3fd28a}.idn-blue{color:#8fb4ff}.idn-red{color:#ff6a60}',
+        '.idn-stack{display:flex}.idn-stack .idn-av{box-shadow:0 0 0 2px #000}.idn-stack .idn-av+.idn-av{margin-left:-6px}',
+        '.idn-stack .idn-av[data-speaking],.idn-people .idn-av[data-speaking]{box-shadow:0 0 0 2px #3fd28a}',
+        '.idn-eq{display:flex;align-items:center;gap:2px;height:14px}.idn-eq i{width:3px;height:14px;border-radius:2px;background:#1ed760;animation:idnBar .9s ease-in-out infinite}',
+        '.idn-eq i:nth-child(2){animation-delay:.15s}.idn-eq i:nth-child(3){animation-delay:.3s}.idn-eq i:nth-child(4){animation-delay:.45s}',
+        '@keyframes idnBar{0%,100%{transform:scaleY(.35)}50%{transform:scaleY(1)}}',
+        '.idn-livedot{width:7px;height:7px;border-radius:50%;background:#ff3b30;animation:idnPulse 1.6s ease-in-out infinite}',
+        '@keyframes idnPulse{0%,100%{opacity:1}50%{opacity:.35}}',
+        '.idn-ring{width:18px;height:18px;border-radius:50%;display:flex;align-items:center;justify-content:center}.idn-ring::after{content:"";width:12px;height:12px;border-radius:50%;background:#000}',
+        '.idn-now{padding:2px 4px 2px}',
+        '.idn-nowhead{display:flex;align-items:center;justify-content:space-between;gap:12px}',
+        '.idn-people{display:flex;gap:12px;margin-top:14px;flex-wrap:wrap}',
+        '.idn-person{display:flex;flex-direction:column;align-items:center;gap:6px;width:56px;font-size:11px;color:#d9d6e6;text-align:center}',
+        '.idn-person span{max-width:56px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+        '.idn-btns{display:flex;gap:10px;margin-top:16px}',
+        '.idn-btn{flex:1;height:40px;border:0;border-radius:12px;background:rgba(255,255,255,.12);color:#fff;font:600 13px var(--font-primary,system-ui);display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}',
+        '.idn-btn:hover{background:rgba(255,255,255,.18)}.idn-btn[aria-pressed="true"]{background:#fff;color:#000}',
+        '.idn-btn.idn-leave{background:#ff3b30}.idn-btn.idn-leave:hover{background:#ff5247}',
+        '.idn-art{width:64px;height:64px;border-radius:14px;flex:none;object-fit:cover;background:linear-gradient(135deg,#ff7a59,#b03aa8)}',
+        '.idn-progress{margin-top:16px;height:5px;border-radius:3px;background:rgba(255,255,255,.15);overflow:hidden}.idn-progress i{display:block;height:100%;border-radius:3px;background:#fff;transition:width .9s linear}',
+        '.idn-times{display:flex;justify-content:space-between;margin-top:6px;font-size:11px;color:#9a96aa;font-variant-numeric:tabular-nums}',
+        '.idn-switch{display:flex;justify-content:center;gap:6px;margin-top:14px}.idn-switch button{width:7px;height:7px;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,.3);cursor:pointer}.idn-switch button[aria-current="true"]{background:#fff}'
     ].join("\n");
 
     var notch = { on: false, root: null, mode: "rest", tab: "friends", peek: null, peekT: 0, current: null, unsub: [], style: null };
@@ -592,8 +618,280 @@
     function nTyping() { var d = nEl("div", "idn-dots"); d.appendChild(nEl("i")); d.appendChild(nEl("i")); d.appendChild(nEl("i")); d.setAttribute("aria-hidden", "true"); return d; }
     function nBadge(n) { return nEl("div", "idn-badge", n > 99 ? "99+" : String(n)); }
 
+    // ---- Live Activities: what's happening right now, shown in the notch.
+    // Voice calls, a stream you're watching (or giving), a file uploading and your Spotify song.
+    // Each comes from Discord's own data; anything Discord doesn't expose here is simply left out.
+    var SVG = {
+        speaker: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6.5v3h2.5L9 12.5v-9L5.5 6.5z" fill="currentColor"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>',
+        mic: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2" width="4" height="8" rx="2" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>',
+        deaf: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 10V8a5.5 5.5 0 0 1 11 0v2" stroke="currentColor" stroke-width="1.5" fill="none"/><rect x="2" y="9" width="3" height="5" rx="1.2" fill="currentColor"/><rect x="11" y="9" width="3" height="5" rx="1.2" fill="currentColor"/></svg>',
+        screen: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M5.5 14h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+        leave: '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9.2c-2.5 0-4.8.5-6.8 1.5-.6.3-.9.9-.9 1.5v2.2c0 .5.5.9 1 .8l3.1-.7c.4-.1.7-.5.7-.9V12c1.9-.6 3.9-.6 5.8 0v1.6c0 .4.3.8.7.9l3.1.7c.5.1 1-.3 1-.8v-2.2c0-.6-.3-1.2-.9-1.5-2-1-4.3-1.5-6.8-1.5z" fill="currentColor"/></svg>',
+        eye: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" stroke="currentColor" stroke-width="1.4" fill="none"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>',
+        up: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11V3M4.5 6.5L8 3l3.5 3.5M3 13h10" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    };
+    function nHtml(tag, cls, html) { var n = nEl(tag, cls); n.innerHTML = html; return n; }
+    function clock(ms) {
+        var t = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60;
+        return (h ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (sec < 10 ? "0" : "") + sec;
+    }
+    function storeCall(name, fn) {
+        var st = findStore(name);
+        if (!st || typeof st[fn] !== "function") return undefined;
+        try { return st[fn].apply(st, Array.prototype.slice.call(arguments, 2)); } catch (_) { return undefined; }
+    }
+    // Discord's own action modules (mute, deafen, leave), found once.
+    var actionMods = {};
+    function actionModule(key, fns) {
+        if (actionMods[key] !== undefined) return actionMods[key];
+        actionMods[key] = findExports(function (e) {
+            if (!e || typeof e !== "object" || e["__idiscordProbe" + Math.random()] !== undefined) return false;
+            return fns.every(function (f) { return typeof e[f] === "function"; });
+        }, true) || null;
+        return actionMods[key];
+    }
+    function clickDiscord(labels) {
+        for (var i = 0; i < labels.length; i++) {
+            var b = document.querySelector('[aria-label="' + labels[i] + '"]');
+            if (b) { b.click(); return true; }
+        }
+        return false;
+    }
+
+    var voiceSince = {};
+    function voiceActivity() {
+        var vc = storeCall("SelectedChannelStore", "getVoiceChannelId");
+        if (!vc) return null;
+        var ch = storeCall("ChannelStore", "getChannel", vc);
+        var states = storeCall("VoiceStateStore", "getVoiceStatesForChannel", vc) || {};
+        var ids = Array.isArray(states) ? states.map(function (v) { return v.userId || v.user_id; }) : Object.keys(states);
+        var me = notchMe();
+        ids.sort(function (a, b) { return (a === me) - (b === me); });
+        var people = ids.slice(0, 8).map(function (id) {
+            var u = storeCall("UserStore", "getUser", id);
+            return { id: id, name: id === me ? "You" : notchUserName(u), avatar: notchAvatar(u, 64), speaking: !!storeCall("SpeakingStore", "isSpeaking", id) };
+        });
+        if (!voiceSince[vc]) {
+            var saved = 0;
+            try { saved = parseInt(sessionStorage.getItem("idiscord-voice-" + vc), 10) || 0; } catch (_) {}
+            voiceSince[vc] = saved || Date.now();
+            try { sessionStorage.setItem("idiscord-voice-" + vc, String(voiceSince[vc])); } catch (_) {}
+        }
+        var guild = ch && (ch.guild_id || ch.guildId) ? storeCall("GuildStore", "getGuild", ch.guild_id || ch.guildId) : null;
+        return {
+            kind: "voice", key: "voice:" + vc + ":" + ids.join(","),
+            title: ch ? (ch.name || (ch.type === 1 || ch.type === 3 ? "Call" : "Voice")) : "Voice",
+            sub: guild ? guild.name + " · voice" : "Call",
+            since: voiceSince[vc], people: people,
+            muted: !!storeCall("MediaEngineStore", "isSelfMute"), deafened: !!storeCall("MediaEngineStore", "isSelfDeaf"),
+            channelId: vc, guildId: ch ? (ch.guild_id || ch.guildId) : null
+        };
+    }
+    function streamActivity() {
+        var me = notchMe();
+        var all = storeCall("ApplicationStreamingStore", "getAllActiveStreams") || [];
+        var mine = storeCall("ApplicationStreamingStore", "getCurrentUserActiveStream");
+        var watching = (all || []).filter(function (st) { return st && st.ownerId && st.ownerId !== me && st.state !== "ENDED"; })[0];
+        var stream = watching || mine;
+        if (!stream || !stream.ownerId) return null;
+        var own = stream.ownerId === me;
+        var owner = storeCall("UserStore", "getUser", stream.ownerId);
+        var viewers = (storeCall("ApplicationStreamingStore", "getViewerIds", stream) || []).length;
+        var acts = storeCall("PresenceStore", "getActivities", stream.ownerId) || [];
+        var game = (acts.filter(function (a) { return a && a.type === 0; })[0] || {}).name;
+        return {
+            kind: "stream", key: "stream:" + stream.ownerId + ":" + stream.channelId,
+            title: own ? "You're live" : notchUserName(owner) + "'s stream", sub: game ? "Playing " + game : "Screen share",
+            avatar: notchAvatar(owner, 64), viewers: viewers, own: own, channelId: stream.channelId, guildId: stream.guildId
+        };
+    }
+    var uploads = {};
+    function uploadActivity() {
+        var list = Object.keys(uploads).map(function (k) { return uploads[k]; });
+        if (!list.length) return null;
+        var u = list[list.length - 1];
+        return { kind: "upload", key: "upload:" + u.id, title: u.name, sub: u.where || "Uploading", pct: u.pct, size: u.size, sent: u.sent, more: list.length - 1 };
+    }
+    function musicActivity() {
+        var me = notchMe();
+        var a = storeCall("SpotifyStore", "getActivity", false) || storeCall("SpotifyStore", "getActivity");
+        if (!a) a = (storeCall("PresenceStore", "getActivities", me) || []).filter(function (x) { return x && x.type === 2 && /spotify/i.test(x.name || ""); })[0];
+        if (!a || !a.details) return null;
+        var img = a.assets && a.assets.large_image ? String(a.assets.large_image) : "";
+        var art = /^spotify:/.test(img) ? "https://i.scdn.co/image/" + img.slice(8) : null;
+        var ts = a.timestamps || {};
+        return {
+            kind: "music", key: "music:" + (a.sync_id || a.details), title: a.details, sub: String(a.state || "").replace(/;\s*/g, ", "),
+            art: art, start: Number(ts.start) || 0, end: Number(ts.end) || 0, track: a.sync_id || null
+        };
+    }
+    // Most important first: a call, then an upload in progress, then a stream, then music.
+    function liveActivities() {
+        var out = [];
+        [voiceActivity, uploadActivity, streamActivity, musicActivity].forEach(function (f) {
+            try { var a = f(); if (a) out.push(a); } catch (e) { diag("live:" + f.name, (e && e.message) || String(e)); }
+        });
+        return out;
+    }
+
+    // Compact: one thing on each side of the notch.
+    function liveCompact(a, box) {
+        box.className = "idn-part idn-live idn-split";
+        var left, right;
+        if (a.kind === "voice") {
+            left = nEl("div", "idn-side idn-green"); left.innerHTML = SVG.speaker; left.appendChild(nEl("span", "idn-timer", clock(Date.now() - a.since)));
+            right = nEl("div", "idn-stack");
+            a.people.slice(0, 3).forEach(function (p) { var av = nAvatar(p.avatar, p.name, 20); if (p.speaking) av.setAttribute("data-speaking", ""); right.appendChild(av); });
+        } else if (a.kind === "music") {
+            left = a.art ? nEl("img", "idn-av idn-sq") : nEl("div", "idn-av idn-sq");
+            left.style.cssText = "width:20px;height:20px;border-radius:5px;background:linear-gradient(135deg,#ff7a59,#b03aa8)";
+            if (a.art) { left.src = a.art; left.alt = ""; }
+            right = nHtml("div", "idn-eq", "<i></i><i></i><i></i><i></i>");
+        } else if (a.kind === "stream") {
+            left = nEl("div", "idn-side idn-red"); left.appendChild(nEl("div", "idn-livedot")); left.appendChild(nEl("span", null, "LIVE"));
+            right = nEl("div", "idn-side"); right.innerHTML = SVG.eye; right.appendChild(nEl("span", null, String(a.viewers)));
+        } else {
+            left = nEl("div", "idn-side idn-blue"); left.innerHTML = SVG.up;
+            right = nEl("div", "idn-ring"); right.style.background = "conic-gradient(#8fb4ff 0 " + (a.pct || 0) + "%, rgba(255,255,255,.15) " + (a.pct || 0) + "% 100%)";
+        }
+        box.appendChild(left); box.appendChild(right);
+    }
+
+    // Opened: the full activity, with its controls.
+    function liveFull(a, box) {
+        var wrap = nEl("div", "idn-now");
+        var head = nEl("div", "idn-nowhead");
+        if (a.kind === "voice") {
+            var t = nEl("div", "idn-grow"); t.appendChild(nEl("div", "idn-name", a.title)); t.appendChild(nEl("div", "idn-sub", a.sub));
+            head.appendChild(t);
+            var timer = nEl("div", "idn-side idn-green idn-timer", clock(Date.now() - a.since)); timer.style.fontSize = "14px";
+            head.appendChild(timer);
+            wrap.appendChild(head);
+            var people = nEl("div", "idn-people");
+            a.people.slice(0, 6).forEach(function (p) {
+                var d = nEl("div", "idn-person"); var av = nAvatar(p.avatar, p.name, 44);
+                if (p.speaking) av.setAttribute("data-speaking", "");
+                d.appendChild(av); d.appendChild(nEl("span", null, p.name)); people.appendChild(d);
+            });
+            wrap.appendChild(people);
+            var btns = nEl("div", "idn-btns");
+            var mute = nHtml("button", "idn-btn", SVG.mic); mute.setAttribute("aria-label", a.muted ? "Unmute" : "Mute"); mute.setAttribute("aria-pressed", a.muted ? "true" : "false");
+            mute.addEventListener("click", function (e) { e.stopPropagation(); var m = actionModule("audio", ["toggleSelfMute", "toggleSelfDeaf"]); if (m) m.toggleSelfMute(); else clickDiscord(["Mute", "Unmute"]); setTimeout(notchRefresh, 150); });
+            var deaf = nHtml("button", "idn-btn", SVG.deaf); deaf.setAttribute("aria-label", a.deafened ? "Undeafen" : "Deafen"); deaf.setAttribute("aria-pressed", a.deafened ? "true" : "false");
+            deaf.addEventListener("click", function (e) { e.stopPropagation(); var m = actionModule("audio", ["toggleSelfMute", "toggleSelfDeaf"]); if (m) m.toggleSelfDeaf(); else clickDiscord(["Deafen", "Undeafen"]); setTimeout(notchRefresh, 150); });
+            var share = nHtml("button", "idn-btn", SVG.screen); share.setAttribute("aria-label", "Share your screen");
+            share.addEventListener("click", function (e) { e.stopPropagation(); notchClose(); if (!clickDiscord(["Share Your Screen", "Share your screen", "Screen"])) toast("Open the call to share your screen."); });
+            var leave = nHtml("button", "idn-btn idn-leave", SVG.leave); leave.setAttribute("aria-label", "Leave call");
+            leave.addEventListener("click", function (e) {
+                e.stopPropagation(); notchClose();
+                var m = actionModule("voice", ["selectVoiceChannel", "selectChannel"]);
+                if (m) { try { m.selectVoiceChannel(null); return; } catch (_) {} }
+                if (!clickDiscord(["Disconnect"])) toast("Couldn't leave from here. Use Disconnect in Discord.");
+            });
+            [mute, deaf, share, leave].forEach(function (b) { btns.appendChild(b); });
+            wrap.appendChild(btns);
+        } else if (a.kind === "music") {
+            var art = a.art ? nEl("img", "idn-art") : nEl("div", "idn-art");
+            if (a.art) { art.src = a.art; art.alt = ""; }
+            head.style.justifyContent = "flex-start"; head.style.gap = "14px";
+            head.appendChild(art);
+            var mt = nEl("div", "idn-grow"); mt.appendChild(nEl("div", "idn-name", a.title)); mt.appendChild(nEl("div", "idn-sub", a.sub));
+            var on = nEl("div", "idn-sub", "Listening on Spotify"); on.style.cssText = "color:#1ed760;font-weight:600;margin-top:6px"; mt.appendChild(on);
+            head.appendChild(mt); wrap.appendChild(head);
+            if (a.start && a.end > a.start) {
+                var bar = nEl("div", "idn-progress"); var fill = nEl("i", "idn-fill"); bar.appendChild(fill); wrap.appendChild(bar);
+                var times = nEl("div", "idn-times"); times.appendChild(nEl("span", "idn-elapsed")); times.appendChild(nEl("span", "idn-left")); wrap.appendChild(times);
+                liveTickMusic(a, wrap);
+            }
+            var mb = nEl("div", "idn-btns");
+            if (a.track) {
+                var url = "https://open.spotify.com/track/" + a.track;
+                var sh = nEl("button", "idn-btn", "Copy song link");
+                sh.addEventListener("click", function (e) { e.stopPropagation(); copyText(url); toast("Song link copied"); });
+                var op = nEl("button", "idn-btn", "Open in Spotify");
+                op.addEventListener("click", function (e) { e.stopPropagation(); notchClose(); window.open(url, "_blank"); });
+                mb.appendChild(sh); mb.appendChild(op); wrap.appendChild(mb);
+            }
+        } else if (a.kind === "stream") {
+            head.style.justifyContent = "flex-start"; head.style.gap = "14px";
+            head.appendChild(nAvatar(a.avatar, a.title, 56));
+            var st = nEl("div", "idn-grow"); st.appendChild(nEl("div", "idn-name", a.title)); st.appendChild(nEl("div", "idn-sub", a.sub));
+            var vw = nEl("div", "idn-sub", (a.viewers === 1 ? "1 watching" : a.viewers + " watching")); vw.style.marginTop = "6px"; st.appendChild(vw);
+            head.appendChild(st);
+            var live = nEl("div", "idn-side idn-red"); live.appendChild(nEl("div", "idn-livedot")); live.appendChild(nEl("span", null, "LIVE")); head.appendChild(live);
+            wrap.appendChild(head);
+            var sb = nEl("div", "idn-btns");
+            var go = nEl("button", "idn-btn", a.own ? "Go to call" : "Open stream");
+            go.addEventListener("click", function (e) { e.stopPropagation(); notchClose(); navigatePath("/channels/" + (a.guildId || "@me") + "/" + a.channelId); });
+            sb.appendChild(go); wrap.appendChild(sb);
+        } else {
+            head.style.justifyContent = "flex-start"; head.style.gap = "14px";
+            var ic = nHtml("div", "idn-av idn-sq idn-blue", SVG.up); ic.style.cssText = "width:48px;height:48px;border-radius:12px;background:rgba(143,180,255,.15);display:flex;align-items:center;justify-content:center";
+            head.appendChild(ic);
+            var ut = nEl("div", "idn-grow"); ut.appendChild(nEl("div", "idn-name", a.title));
+            ut.appendChild(nEl("div", "idn-sub", a.sub + (a.more ? " · " + a.more + " more" : "")));
+            head.appendChild(ut);
+            if (a.pct !== null && a.pct !== undefined) { var pc = nEl("div", "idn-side idn-blue", Math.round(a.pct) + "%"); pc.style.fontSize = "14px"; head.appendChild(pc); }
+            wrap.appendChild(head);
+            var ub = nEl("div", "idn-progress"); var uf = nEl("i"); uf.style.width = (a.pct || 3) + "%"; uf.style.background = "#8fb4ff"; ub.appendChild(uf); wrap.appendChild(ub);
+        }
+        box.appendChild(wrap);
+    }
+    function liveTickMusic(a, root) {
+        var fill = root.querySelector(".idn-fill"), el = root.querySelector(".idn-elapsed"), left = root.querySelector(".idn-left");
+        if (!fill || !a.start || !a.end) return;
+        var now = Date.now(), total = a.end - a.start, done = Math.min(total, Math.max(0, now - a.start));
+        fill.style.width = (done / total * 100).toFixed(2) + "%";
+        el.textContent = clock(done); left.textContent = "-" + clock(total - done);
+    }
+    function copyText(text) {
+        try { if (window.DiscordNative && DiscordNative.clipboard && DiscordNative.clipboard.copy) { DiscordNative.clipboard.copy(text); return; } } catch (_) {}
+        try { navigator.clipboard.writeText(text); } catch (_) {}
+    }
+    // Every second: timers and progress move without rebuilding anything.
+    function liveTick() {
+        if (!notch.on || !notch.root) return;
+        var acts = liveActivities();
+        var sig = acts.map(function (a) { return a.key + (a.kind === "voice" ? (a.muted ? "m" : "") + (a.deafened ? "d" : "") + a.people.map(function (p) { return p.speaking ? 1 : 0; }).join("") : a.kind === "upload" ? Math.round(a.pct || 0) : ""); }).join("|");
+        if (sig !== notch.liveSig) { notch.liveSig = sig; notchRefresh(); return; }
+        var a = notch.mode === "open" && notch.tab === "now" ? acts[notch.actIndex || 0] : notch.mode === "live" ? acts[0] : null;
+        if (!a) return;
+        var scope = notch.mode === "open" ? notch.open : notch.live;
+        if (a.kind === "voice") Array.prototype.forEach.call(scope.querySelectorAll(".idn-timer"), function (n) { if (n.tagName === "SPAN" || n.classList.contains("idn-side")) n.textContent = clock(Date.now() - a.since); });
+        if (a.kind === "music" && notch.mode === "open") liveTickMusic(a, scope);
+    }
+    // Uploads come from Discord's events; their exact shape varies, so read them loosely.
+    function uploadEvent(action) {
+        try {
+            var f = action.file || (action.files && action.files[0]) || {};
+            var id = String(f.id || action.id || action.uploadId || (f.items && f.items[0] && f.items[0].id) || action.channelId || "upload");
+            if (/COMPLETE|FAIL|CANCEL/.test(action.type)) { delete uploads[id]; if (/FAIL|CANCEL/.test(action.type)) Object.keys(uploads).forEach(function (k) { if (k === "upload") delete uploads[k]; }); }
+            else {
+                var u = uploads[id] || (uploads[id] = { id: id, name: "File", pct: null });
+                var item = f.items && f.items[0];
+                u.name = f.name || f.filename || (item && (item.filename || (item.file && item.file.name))) || u.name;
+                var total = Number(f.totalPostCompressionSize || f.totalPreCompressionSize || action.total || 0);
+                var cur = Number(f.currentSize || action.loaded || 0);
+                if (total && cur) u.pct = Math.min(100, cur / total * 100);
+                else if (typeof action.progress === "number") u.pct = action.progress <= 1 ? action.progress * 100 : action.progress;
+                var ch = action.channelId || f.channelId;
+                if (ch) { var c = storeCall("ChannelStore", "getChannel", ch); if (c && c.name) u.where = "Sending to #" + c.name; }
+            }
+            liveTick();
+        } catch (e) { fail("uploadEvent", e); }
+    }
+
     // Resting notch: plain black, or the most useful live thing: someone typing, else unread DMs.
     function notchLive() {
+        var acts = liveActivities();
+        if (acts.length) {
+            notch.root.setAttribute("data-act", acts[0].kind);
+            notch.live.textContent = "";
+            liveCompact(acts[0], notch.live);
+            return true;
+        }
+        notch.root.removeAttribute("data-act");
+        notch.live.className = "idn-part idn-live";
         var dms = notchDMs(30);
         var typing = dms.filter(function (d) { return d.typing.length; })[0];
         var unread = dms.filter(function (d) { return d.mentions > 0; });
@@ -626,7 +924,12 @@
     }
     function notchRefresh() {
         if (!notch.on || !notch.root) return;
-        if (notch.mode === "open") { notchFillOpen(); notch.shape.style.height = notch.open.scrollHeight + "px"; return; }
+        if (notch.mode === "open") {
+            // Don't rebuild under someone typing a reply or a search; catch up once they stop.
+            var ae = document.activeElement;
+            if (ae && ae.tagName === "INPUT" && notch.open.contains(ae)) { clearTimeout(notch.deferT); notch.deferT = setTimeout(notchRefresh, 1500); return; }
+            notchFillOpen(); notch.shape.style.height = notch.open.scrollHeight + "px"; return;
+        }
         if (notch.mode === "peek") return;
         notchSetMode(notchLive() ? "live" : "rest");
     }
@@ -656,7 +959,9 @@
         box.textContent = "";
         var head = nEl("div", "idn-head");
         var tabs = nEl("div", "idn-tabs"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Show");
-        [["friends", "Friends"], ["servers", "Servers"]].forEach(function (t) {
+        var acts = liveActivities();
+        if (!acts.length && notch.tab === "now") notch.tab = "friends";
+        (acts.length ? [["now", "Now"], ["friends", "Friends"], ["servers", "Servers"]] : [["friends", "Friends"], ["servers", "Servers"]]).forEach(function (t) {
             var b = nEl("button", "idn-tab", t[1]); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", notch.tab === t[0] ? "true" : "false");
             b.addEventListener("click", function (e) { e.stopPropagation(); notch.tab = t[0]; notchRefresh(); });
             tabs.appendChild(b);
@@ -666,7 +971,19 @@
         x.addEventListener("click", function (e) { e.stopPropagation(); notchClose(); });
         head.appendChild(tabs); head.appendChild(x);
         box.appendChild(head);
-        if (notch.tab === "servers") notchFillServers(box); else notchFillFriends(box);
+        if (notch.tab === "now") {
+            var i = Math.min(notch.actIndex || 0, acts.length - 1);
+            liveFull(acts[i], box);
+            if (acts.length > 1) {
+                var sw = nEl("div", "idn-switch");
+                acts.forEach(function (a, n) {
+                    var d = nEl("button"); d.setAttribute("aria-label", "Show " + a.kind); d.setAttribute("aria-current", n === i ? "true" : "false");
+                    d.addEventListener("click", function (e) { e.stopPropagation(); notch.actIndex = n; notchRefresh(); });
+                    sw.appendChild(d);
+                });
+                box.appendChild(sw);
+            }
+        } else if (notch.tab === "servers") notchFillServers(box); else notchFillFriends(box);
     }
     function notchRow(avatar, name, sub, right, onOpen, square) {
         var row = nEl("button", "idn-row");
@@ -750,7 +1067,8 @@
     function notchOpen(channelId) {
         clearTimeout(notch.peekT);
         notch.peek = null;
-        notch.tab = "friends";
+        notch.tab = !channelId && liveActivities().length ? "now" : "friends";
+        notch.actIndex = 0;
         notch.query = "";
         if (channelId) { notch.current = channelId; notch.focusReply = true; }
         notchSetMode("open");
@@ -810,12 +1128,15 @@
         var pending = false;
         notch.changed = function () { if (pending) return; pending = true; setTimeout(function () { pending = false; notchRefresh(); }, 120); };
         notchSubscribe();
+        notch.tick = setInterval(liveTick, 1000);
+        notch.onUpload = uploadEvent;
+        if (typeof api !== "undefined" && api && api.flux) ["UPLOAD_START", "UPLOAD_PROGRESS", "UPLOAD_COMPLETE", "UPLOAD_FAIL", "UPLOAD_CANCEL_REQUEST"].forEach(function (t) { api.flux.on(t, notch.onUpload); });
         notch.watch = setInterval(function () { if (notch.on) { notchSubscribe(); if (!notch.root.isConnected) document.body.appendChild(notch.root); if (!notch.style.isConnected) document.head.appendChild(notch.style); } }, 2000);
         notchRefresh();
         log("notch on");
     }
     function notchSubscribe() {
-        ["TypingStore", "ReadStateStore", "ChannelStore", "SelectedChannelStore"].forEach(function (n) {
+        ["TypingStore", "ReadStateStore", "ChannelStore", "SelectedChannelStore", "MediaEngineStore", "ApplicationStreamingStore", "SpotifyStore"].forEach(function (n) {
             var st = findStore(n);
             if (st && st.addChangeListener && !notch.unsub.some(function (u) { return u.store === st; })) {
                 st.addChangeListener(notch.changed);
@@ -826,7 +1147,8 @@
     function stopNotch() {
         if (!notch.on) return;
         notch.on = false;
-        clearInterval(notch.watch); clearTimeout(notch.peekT);
+        clearInterval(notch.watch); clearInterval(notch.tick); clearTimeout(notch.peekT);
+        if (typeof api !== "undefined" && api && api.flux && notch.onUpload) ["UPLOAD_START", "UPLOAD_PROGRESS", "UPLOAD_COMPLETE", "UPLOAD_FAIL", "UPLOAD_CANCEL_REQUEST"].forEach(function (t) { api.flux.off(t, notch.onUpload); });
         notch.unsub.forEach(function (u) { try { u.store.removeChangeListener(notch.changed); } catch (_) {} });
         notch.unsub = [];
         if (typeof api !== "undefined" && api && api.flux && notch.onMessage) api.flux.off("MESSAGE_CREATE", notch.onMessage);

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.0
+- Live Activities in the notch: voice calls (timer, who's in the call with speaking rings, mute, deafen, share screen, leave), streams you're watching or giving, file uploads with progress, and your Spotify song with a progress bar. Click the notch for a Now tab next to Friends and Servers; with several things live at once, dots switch between them.
+
 ## 0.8.5
 - Reverted: the account panel is back where it was before 0.7.1, which removes the dark corner under it.
 - Removed the layer inspector from the About page.
