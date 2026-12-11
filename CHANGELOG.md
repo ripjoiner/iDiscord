@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.4
+- Developer mode: the About page shows what paints the bottom-left corner, the area under the account panel and the channel list, to track down colour problems.
+
 ## 0.8.3
 - Smoother startup. iDiscord finds Discord's data stores with one index built as Discord loads, instead of scanning all of Discord's code for each one, which used to stall the page while Discord was drawing.
 - iDiscord's own extras (the notch, liquid glass lenses, panel alignment) wait until Discord has finished drawing.
