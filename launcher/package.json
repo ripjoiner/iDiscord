@@ -57,7 +57,7 @@
       ],
       "icon": "build/icon.png",
       "category": "public.app-category.utilities",
-      "identity": "-",
+      "identity": null,
       "hardenedRuntime": false,
       "gatekeeperAssess": false
     },

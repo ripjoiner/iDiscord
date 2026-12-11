@@ -113,7 +113,11 @@ jobs:
           node prepare.js
           ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron ../test/launcher.test.js
           ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron ../test/launcher-mac.test.js
-          npx electron-builder --mac dmg --universal
+          npx electron-builder --mac dir --universal
+          # Apple silicon only runs signed apps: sign it ad hoc (no Apple account needed), check, then package.
+          codesign --force --deep --sign - "out/mac-universal/iDiscord Launcher.app"
+          codesign --verify --deep --strict --verbose=2 "out/mac-universal/iDiscord Launcher.app"
+          npx electron-builder --mac dmg --universal --prepackaged "out/mac-universal/iDiscord Launcher.app"
 
       - name: Add it to the release
         env:
