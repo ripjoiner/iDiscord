@@ -24,7 +24,7 @@ function createWindow() {
         show: false,
         title: "iDiscord Launcher",
         backgroundColor: "#15121f",
-        icon: path.join(__dirname, "build", "icon.ico"),
+        icon: path.join(__dirname, "build", process.platform === "darwin" ? "icon.png" : "icon.ico"),
         webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
     });
     win.removeMenu();

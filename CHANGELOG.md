@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.1
+- iDiscord Launcher for Mac (iDiscord-Launcher-mac.dmg), for Intel and Apple silicon. It finds Discord, Discord PTB and Discord Canary in Applications and installs, updates and uninstalls iDiscord the same way as on Windows.
+
 ## 0.9.0
 - Live Activities in the notch: voice calls (timer, who's in the call with speaking rings, mute, deafen, share screen, leave), streams you're watching or giving, file uploads with progress, and your Spotify song with a progress bar. Click the notch for a Now tab next to Friends and Servers; with several things live at once, dots switch between them.
 

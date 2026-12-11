@@ -10,7 +10,8 @@
   "scripts": {
     "prepare-files": "node prepare.js",
     "start": "node prepare.js && electron .",
-    "dist": "node prepare.js && electron-builder --win portable"
+    "dist": "node prepare.js && electron-builder --win portable",
+    "dist:mac": "node prepare.js && electron-builder --mac dmg --universal"
   },
   "devDependencies": {
     "electron": "^33.4.11",
@@ -25,7 +26,8 @@
       "core.js",
       "asar.js",
       "ui/**",
-      "build/icon.ico"
+      "build/icon.ico",
+      "build/icon.png"
     ],
     "extraResources": [
       {
@@ -43,6 +45,25 @@
     },
     "portable": {
       "artifactName": "iDiscord-Launcher.exe"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.utilities",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "dmg": {
+      "artifactName": "iDiscord-Launcher-mac.dmg",
+      "title": "iDiscord Launcher"
     }
   }
 }

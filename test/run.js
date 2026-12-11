@@ -2,7 +2,7 @@
 const { spawnSync } = require("child_process");
 const path = require("path");
 let failed = 0;
-for (const file of ["loader.test.js", "loader-perf.test.js", "follow-updates.test.js", "injector.test.js", "preload.test.js", "renderer.test.js", "instances.test.js", "noreact.test.js", "owner.test.js", "boundary.test.js", "lazyproxy.test.js", "themes.test.js", "plugins.test.js", "badges.test.js", "profile.test.js", "network-plugins.test.js", "packs.test.js", "updater.test.js", "launcher.test.js"]) {
+for (const file of ["loader.test.js", "loader-perf.test.js", "follow-updates.test.js", "injector.test.js", "preload.test.js", "renderer.test.js", "instances.test.js", "noreact.test.js", "owner.test.js", "boundary.test.js", "lazyproxy.test.js", "themes.test.js", "plugins.test.js", "badges.test.js", "profile.test.js", "network-plugins.test.js", "packs.test.js", "updater.test.js", "launcher.test.js", "launcher-mac.test.js"]) {
     const res = spawnSync(process.execPath, [path.join(__dirname, file)], {
         encoding: "utf8",
         env: { ...process.env, NODE_PATH: path.join(__dirname, "stubs") }

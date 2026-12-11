@@ -18,17 +18,35 @@ const REPO = "ripjoiner/iDiscord";
 // Files an iDiscord bundle may contain (same rule as the in-app updater).
 const ALLOWED = /^(src\/.+\.(js|ts|css|json)|package\.json|README\.md|PLUGINS\.md|inject-canary\.bat|iDiscord Installer\.cmd|tools\/themes\/[\w.-]+)$/;
 
+const os = require("os");
+
+// On Windows each Discord lives in %LOCALAPPDATA%\<folder>\app-x.y.z; on a Mac it is an app
+// bundle such as /Applications/Discord.app.
 const CHANNELS = [
-    { id: "stable", name: "Discord", folder: "Discord", exe: "Discord.exe" },
-    { id: "ptb", name: "Discord PTB", folder: "DiscordPTB", exe: "DiscordPTB.exe" },
-    { id: "canary", name: "Discord Canary", folder: "DiscordCanary", exe: "DiscordCanary.exe" }
+    { id: "stable", name: "Discord", folder: "Discord", exe: "Discord.exe", mac: "Discord" },
+    { id: "ptb", name: "Discord PTB", folder: "DiscordPTB", exe: "DiscordPTB.exe", mac: "Discord PTB" },
+    { id: "canary", name: "Discord Canary", folder: "DiscordCanary", exe: "DiscordCanary.exe", mac: "Discord Canary" }
 ];
 
 // IDISCORD_TEST_* point everything at a fake install for tests.
+function platform() { return process.env.IDISCORD_TEST_PLATFORM || process.platform; }
+function isMac() { return platform() === "darwin"; }
+function home() { return process.env.IDISCORD_TEST_HOME || os.homedir(); }
 function localAppData() { return process.env.IDISCORD_TEST_LOCAL || process.env.LOCALAPPDATA || ""; }
 function roamingAppData() { return process.env.IDISCORD_TEST_ROAMING || process.env.APPDATA || ""; }
-function appDir() { return path.join(localAppData(), "iDiscord", "app"); }
-function dataDir() { return path.join(roamingAppData(), "iDiscord"); }
+function macAppFolders() { return process.env.IDISCORD_TEST_APPS ? [process.env.IDISCORD_TEST_APPS] : ["/Applications", path.join(home(), "Applications")]; }
+function appDir() {
+    return isMac() ? path.join(home(), "Library", "Application Support", "iDiscord", "app") : path.join(localAppData(), "iDiscord", "app");
+}
+// Where iDiscord keeps settings and its log (the same place iDiscord's loader uses).
+function dataDir() { return path.join(isMac() ? path.join(home(), ".config") : roamingAppData(), "iDiscord"); }
+function macBundle(ch) {
+    for (const dir of macAppFolders()) {
+        const app = path.join(dir, ch.mac + ".app");
+        if (fs.existsSync(path.join(app, "Contents", "Resources"))) return app;
+    }
+    return null;
+}
 
 function compareVersions(a, b) {
     const pa = String(a || "0").replace(/^v|^app-/, "").split(".").map(n => parseInt(n, 10) || 0);
@@ -41,6 +59,7 @@ function compareVersions(a, b) {
 }
 
 function resourcesDir(ch) {
+    if (isMac()) { const app = macBundle(ch); return app ? path.join(app, "Contents", "Resources") : null; }
     const root = path.join(localAppData(), ch.folder);
     if (!fs.existsSync(root)) return null;
     const apps = fs.readdirSync(root).filter(n => /^app-\d+(\.\d+)*$/.test(n)).sort(compareVersions);
@@ -67,9 +86,21 @@ function versionAt(loaderPath) {
 }
 
 function isRunning(ch) {
+    if (process.env.IDISCORD_TEST_PLATFORM) return false;
+    if (process.platform === "darwin") return spawnSync("pgrep", ["-x", ch.mac]).status === 0;
     if (process.platform !== "win32") return false;
     const res = spawnSync("tasklist", ["/FI", "IMAGENAME eq " + ch.exe, "/NH"], { encoding: "utf8", windowsHide: true });
     return String(res.stdout || "").toLowerCase().includes(ch.exe.toLowerCase());
+}
+
+// macOS only lets an app change another app once you allow it under App Management.
+function explainMacPermission(err, ch) {
+    if (isMac() && err && (err.code === "EPERM" || err.code === "EACCES")) {
+        const e = new Error("macOS didn't let the launcher change " + ch.name + ". Open System Settings > Privacy & Security > App Management, turn on iDiscord Launcher, then try again.");
+        e.code = err.code;
+        return e;
+    }
+    return err;
 }
 
 // What the launcher knows about each Discord on this PC.
@@ -167,6 +198,9 @@ function channel(id) {
 
 function install(id, loaderPath) {
     const ch = channel(id);
+    try { installInto(ch, loaderPath); } catch (err) { throw explainMacPermission(err, ch); }
+}
+function installInto(ch, loaderPath) {
     const res = resourcesDir(ch);
     if (!res) throw new Error(ch.name + " isn't installed on this PC.");
     const asar = path.join(res, "app.asar");
@@ -193,6 +227,9 @@ function install(id, loaderPath) {
 
 function uninstall(id) {
     const ch = channel(id);
+    try { uninstallFrom(ch); } catch (err) { throw explainMacPermission(err, ch); }
+}
+function uninstallFrom(ch) {
     const res = resourcesDir(ch);
     if (!res) return;
     const asar = path.join(res, "app.asar");
@@ -221,17 +258,27 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 async function close(id) {
     const ch = channel(id);
     if (!isRunning(ch)) return false;
-    spawnSync("taskkill", ["/IM", ch.exe, "/T"], { windowsHide: true });
+    if (process.platform === "darwin") spawnSync("osascript", ["-e", 'quit app "' + ch.mac + '"']);
+    else spawnSync("taskkill", ["/IM", ch.exe, "/T"], { windowsHide: true });
     for (let i = 0; i < 20 && isRunning(ch); i++) await sleep(250);
-    if (isRunning(ch)) spawnSync("taskkill", ["/IM", ch.exe, "/T", "/F"], { windowsHide: true });
+    if (isRunning(ch)) {
+        if (process.platform === "darwin") spawnSync("pkill", ["-x", ch.mac]);
+        else spawnSync("taskkill", ["/IM", ch.exe, "/T", "/F"], { windowsHide: true });
+    }
     for (let i = 0; i < 20 && isRunning(ch); i++) await sleep(250);
-    if (isRunning(ch)) throw new Error(ch.name + " wouldn't close. Quit it from the system tray and try again.");
+    if (isRunning(ch)) throw new Error(ch.name + " wouldn't close. Quit it " + (process.platform === "darwin" ? "from the Dock" : "from the system tray") + " and try again.");
     await sleep(400); // let Windows release its files
     return true;
 }
 
 function open(id) {
     const ch = channel(id);
+    if (process.platform === "darwin") {
+        const app = macBundle(ch);
+        if (!app) return false;
+        spawn("open", [app], { detached: true, stdio: "ignore" }).unref();
+        return true;
+    }
     const updater = path.join(localAppData(), ch.folder, "Update.exe");
     if (process.platform !== "win32" || !fs.existsSync(updater)) return false;
     spawn(updater, ["--processStart", ch.exe], { detached: true, stdio: "ignore", windowsHide: true }).unref();
