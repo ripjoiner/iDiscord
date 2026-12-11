@@ -4,7 +4,9 @@
 // of iDiscord in %LOCALAPPDATA%\iDiscord\app and points every Discord at it.
 "use strict";
 
-const fs = require("fs");
+// Electron's own fs treats any *.asar file as a folder, which would hide Discord's app.asar from
+// us; original-fs is the plain file system. (Plain Node has no original-fs and no such problem.)
+const fs = (function () { try { return require("original-fs"); } catch (_) { return require("fs"); } })();
 const path = require("path");
 const { spawn, spawnSync } = require("child_process");
 // The shim code is iDiscord's own (src/loader/asar.js); the build copies it next to this file.

@@ -79,9 +79,13 @@ jobs:
         working-directory: launcher
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        shell: bash
         run: |
           npm install --no-audit --no-fund
-          npm run dist
+          node prepare.js
+          # The launcher's own tests, run inside Electron (which handles .asar files differently from Node).
+          ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/electron.exe ../test/launcher.test.js
+          npx electron-builder --win portable
 
       - name: Add it to the release
         env:

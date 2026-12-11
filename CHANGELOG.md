@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.2
+- Fixed: the launcher saw every Discord as not installed and couldn't install. It now reads Discord's files correctly.
+
 ## 0.8.1
 - iDiscord Launcher: a Windows app to install, update, repair and uninstall iDiscord on Discord, Discord PTB and Discord Canary. Download iDiscord-Launcher.exe from the release.
 
