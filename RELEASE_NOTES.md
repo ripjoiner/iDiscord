@@ -1,6 +1,4 @@
-## Pin servers to the menu bar
+## macOS window buttons
 
-- Right-click a server and choose Pin to menu bar. It shows as a small icon in the menu bar; click it to open the server.
-- A red dot shows when you're mentioned there.
-- Right-click a pinned icon to unpin it. You can pin up to 10.
-- This replaces the Servers menu.
+- Close, minimize and zoom are now red, yellow and green circles on the left of the menu bar, like a Mac window.
+- Their symbols appear when you move the pointer over them.

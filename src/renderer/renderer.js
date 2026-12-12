@@ -659,8 +659,11 @@
     }
     function clickDiscord(labels) {
         for (var i = 0; i < labels.length; i++) {
-            var b = document.querySelector('[aria-label="' + labels[i] + '"]');
-            if (b) { b.click(); return true; }
+            var all = document.querySelectorAll('[aria-label="' + labels[i] + '"]');
+            for (var j = 0; j < all.length; j++) {
+                if (all[j].closest("#idiscord-menubar")) continue;     // Discord's own, not ours
+                all[j].click(); return true;
+            }
         }
         return false;
     }
@@ -1447,6 +1450,13 @@
         '.idmb-sep{height:1px;background:rgba(255,255,255,.1);margin:5px 8px}',
         'html.theme-light .idmb-sep{background:rgba(0,0,0,.1)}',
         '.idmb-h{padding:6px 10px 3px;font-size:11px;color:#8f92a0}',
+        // macOS window buttons (close, minimize, zoom); the symbols show while the pointer is over them.
+        '.idmb-tl{display:flex;align-items:center;gap:8px;padding:0 10px 0 4px;height:100%}',
+        '.idmb-tl button{-webkit-app-region:no-drag;width:12px;height:12px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.25);cursor:default}',
+        '.idmb-tl svg{width:8px;height:8px;opacity:0;stroke:rgba(0,0,0,.6);stroke-width:1.6;stroke-linecap:round;fill:none}',
+        '.idmb-tl:hover svg{opacity:1}',
+        '.idmb-tl .c{background:#ff5f57}.idmb-tl .m{background:#febc2e}.idmb-tl .z{background:#28c840}',
+        '.idmb-tl button:active{filter:brightness(.8)}',
         '.idmb-pins{display:flex;align-items:center;gap:2px;margin-left:6px;height:100%}',
         '.idmb-pin{padding:0 4px;position:relative}',
         '.idmb-pin img,.idmb-pin .idmb-pi{width:18px;height:18px;border-radius:5px;object-fit:cover;display:flex;align-items:center;justify-content:center;background:#4a4a58;color:#fff;font-size:8px;font-weight:700}',
@@ -1468,8 +1478,11 @@
     }
     function mbClickLabel(labels) {
         for (var i = 0; i < labels.length; i++) {
-            var b = document.querySelector('[aria-label="' + labels[i] + '"]');
-            if (b) { b.click(); return true; }
+            var all = document.querySelectorAll('[aria-label="' + labels[i] + '"]');
+            for (var j = 0; j < all.length; j++) {
+                if (all[j].closest("#idiscord-menubar")) continue;     // Discord's own, not ours
+                all[j].click(); return true;
+            }
         }
         return false;
     }
@@ -1594,9 +1607,26 @@
         var text = day + " " + time;
         if (mb.clock.textContent !== text) mb.clock.textContent = text;
     }
+    // Discord on a Mac keeps the system's own window buttons, so it gets none from us.
+    var MB_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform || "");
+    function mbLights() {
+        var wrap = mbEl("div", "idmb-tl");
+        var make = function (cls, path, labels, title) {
+            var b = mbEl("button", cls); b.type = "button"; b.title = title; b.setAttribute("aria-label", title + " window");
+            b.innerHTML = '<svg viewBox="0 0 8 8">' + path + '</svg>';
+            b.addEventListener("click", function () { mbClose(); mbClickLabel(labels); });
+            return b;
+        };
+        wrap.appendChild(make("c", '<path d="M1.5 1.5l5 5M6.5 1.5l-5 5"/>', ["Close"], "Close"));
+        wrap.appendChild(make("m", '<path d="M1.2 4h5.6"/>', ["Minimize", "Minimise"], "Minimize"));
+        wrap.appendChild(make("z", '<path d="M2 6L6 2M3 2h3v3"/>', ["Maximize", "Maximise", "Restore"], "Zoom"));
+        return wrap;
+    }
     function mbBuild() {
         var root = mbEl("div"); root.id = "idiscord-menubar";
         var l = mbEl("div", "idmb-l"), r = mbEl("div", "idmb-r");
+        if (MB_MAC) root.style.paddingLeft = "78px";
+        else l.appendChild(mbLights());
         var img = mbEl("img"); img.src = MB_LOGO; img.alt = NAME;
         l.appendChild(mbButton("idmb-logo", img, "logo"));
         l.appendChild(mbButton("idmb-app", "Discord", "app"));
@@ -1623,21 +1653,13 @@
     }
     // Keep everything in Discord's bar hidden except its window buttons (and what holds them).
     var MB_CONTROLS = '[aria-label="Minimize"],[aria-label="Minimise"],[aria-label="Maximize"],[aria-label="Maximise"],[aria-label="Restore"],[aria-label="Close"]';
+    // Everything of Discord's in the bar is hidden; its window buttons stay in the page (hidden),
+    // and the macOS-style buttons press them.
     function mbHideBar(bar) {
-        var walk = function (el) {
-            for (var k = el.firstElementChild; k; k = k.nextElementSibling) {
-                if (k.id === "idiscord-menubar") continue;
-                if (k.matches(MB_CONTROLS)) { k.removeAttribute("data-idiscord-mb-hidden"); continue; }
-                if (k.querySelector(MB_CONTROLS)) { k.removeAttribute("data-idiscord-mb-hidden"); walk(k); continue; }
-                k.setAttribute("data-idiscord-mb-hidden", "");
-            }
-        };
-        walk(bar);
-        // Our bar stops where Discord's window buttons start.
-        var first = null, ctl = bar.querySelectorAll(MB_CONTROLS);
-        for (var i = 0; i < ctl.length; i++) { var cr = ctl[i].getBoundingClientRect(); if (cr.width && (!first || cr.left < first)) first = cr.left; }
-        var br = bar.getBoundingClientRect();
-        mb.root.style.right = (first ? Math.max(0, Math.round(br.right - first)) : 0) + "px";
+        for (var k = bar.firstElementChild; k; k = k.nextElementSibling) {
+            if (k.id !== "idiscord-menubar") k.setAttribute("data-idiscord-mb-hidden", "");
+        }
+        mb.root.style.right = "0px";
     }
     var MB_MAX_PINS = 10;
     function mbPins() { var p = store.all().menuBarPins; return Array.isArray(p) ? p.filter(function (x) { return /^\d{15,21}$/.test(String(x)); }).map(String) : []; }

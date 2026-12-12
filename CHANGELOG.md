@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.11
+- Menu bar: macOS window buttons on the left (red close, yellow minimize, green zoom), with the symbols centered and shown while the pointer is over them. Discord's own buttons are hidden; the new ones press them. On a Mac, the system's own buttons are kept.
+
 ## 0.9.10
 - Menu bar: the Servers menu is replaced by pinned servers. Right-click a server and choose Pin to menu bar; it shows as a small icon in the menu bar (click to open, red dot for mentions). Right-click a pinned icon to unpin it. Up to 10.
 
