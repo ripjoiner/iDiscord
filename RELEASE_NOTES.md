@@ -1,8 +1,6 @@
-## Mac menu bar
+## Pin servers to the menu bar
 
-- Discord's title bar now works like the macOS menu bar, with the iDiscord logo where the Apple logo goes.
-- The logo menu has iDiscord settings, updates, Appearance, Plugins, Restart and Quit.
-- Friends lists your recent DMs and Servers lists every server, so you can jump straight there.
-- View has zoom, full screen and the notch. Window has minimize and zoom.
-- Search, inbox, help and the date and time are on the right.
-- You can turn it off in Appearance > Mac menu bar.
+- Right-click a server and choose Pin to menu bar. It shows as a small icon in the menu bar; click it to open the server.
+- A red dot shows when you're mentioned there.
+- Right-click a pinned icon to unpin it. You can pin up to 10.
+- This replaces the Servers menu.

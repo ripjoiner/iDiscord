@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.10
+- Menu bar: the Servers menu is replaced by pinned servers. Right-click a server and choose Pin to menu bar; it shows as a small icon in the menu bar (click to open, red dot for mentions). Right-click a pinned icon to unpin it. Up to 10.
+
 ## 0.9.9
 - Mac menu bar: Discord's title bar works like the macOS menu bar. The iDiscord logo menu (settings, updates, Appearance, Plugins, restart, quit), Discord, Home, Friends (recent DMs), Servers (all your servers), View (zoom, full screen, notch) and Window menus; search, inbox, help and a clock on the right. Frosted glass that follows light and dark themes. Turn it off in Appearance > Mac menu bar.
 

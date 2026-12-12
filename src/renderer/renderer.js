@@ -92,6 +92,7 @@
         reduceTransparency: false,
         notch: true,                 // MacBook-style notch with quick DMs (full screen and windowed)
         menuBar: true,               // Discord's title bar as a macOS-style menu bar
+        menuBarPins: [],             // servers pinned to the menu bar (right-click a server > Pin to menu bar)
         startupScreen: true,         // a Mac-style lock screen each time Discord starts
         smoothStartup: true,         // without the lock screen: Discord fades in once it's drawn
         fullScreen: false,           // open Discord in full screen (F11 switches); off unless you turn it on
@@ -1445,7 +1446,13 @@
         '.idmb-dot{width:7px;height:7px;border-radius:50%;background:#f23f43;margin-left:auto;flex:none}',
         '.idmb-sep{height:1px;background:rgba(255,255,255,.1);margin:5px 8px}',
         'html.theme-light .idmb-sep{background:rgba(0,0,0,.1)}',
-        '.idmb-h{padding:6px 10px 3px;font-size:11px;color:#8f92a0}'
+        '.idmb-h{padding:6px 10px 3px;font-size:11px;color:#8f92a0}',
+        '.idmb-pins{display:flex;align-items:center;gap:2px;margin-left:6px;height:100%}',
+        '.idmb-pin{padding:0 4px;position:relative}',
+        '.idmb-pin img,.idmb-pin .idmb-pi{width:18px;height:18px;border-radius:5px;object-fit:cover;display:flex;align-items:center;justify-content:center;background:#4a4a58;color:#fff;font-size:8px;font-weight:700}',
+        '.idmb-pin[data-sel] img,.idmb-pin[data-sel] .idmb-pi{box-shadow:0 0 0 1.5px currentColor}',
+        '.idmb-pin i{position:absolute;top:2px;right:1px;width:7px;height:7px;border-radius:50%;background:#f23f43;box-shadow:0 0 0 1.5px rgba(20,18,28,.9)}',
+        '#guild-context-idiscord-pin:hover,#guild-context-idiscord-pin:focus{background-color:var(--menu-item-default-hover-bg,var(--brand-500,#5865f2))!important;color:var(--white,#fff)!important}'
     ].join("\n");
 
     var mb = { on: false, root: null, bar: null, open: null, timer: 0 };
@@ -1517,18 +1524,6 @@
                 }
                 return out;
             },
-            servers: function () {
-                var out = [], model = null;
-                try { model = guildModel(); } catch (_) {}
-                var add = function (g) { out.push({ label: g.name, image: g.icon, round: false, dot: g.mentions > 0, run: function () { openGuild(g.id); } }); };
-                ((model && model.items) || []).forEach(function (it) {
-                    if (it.type === "folder") { out.push({ head: it.name }); it.guilds.forEach(add); out.push("-"); }
-                    else add(it);
-                });
-                if (out[out.length - 1] === "-") out.pop();
-                if (!out.length) out.push({ label: "No servers", off: true });
-                return out;
-            },
             view: function () {
                 return [
                     { label: "Zoom in", key: "Ctrl +", run: function () { mbZoom(1); } },
@@ -1555,9 +1550,9 @@
         if (mb.open.menu) mb.open.menu.remove();
         mb.open = null;
     }
-    function mbShow(name, btn) {
+    function mbShow(name, btn) { mbShowItems(btn, mbMenus()[name](), name); }
+    function mbShowItems(btn, items, name) {
         mbClose();
-        var items = mbMenus()[name]();
         var menu = mbEl("div"); menu.id = "idiscord-mb-menu"; menu.setAttribute("role", "menu");
         items.forEach(function (it) {
             if (it === "-") { menu.appendChild(mbEl("div", "idmb-sep")); return; }
@@ -1609,9 +1604,12 @@
         home.addEventListener("click", function () { mbClose(); navigatePath("/channels/@me"); });
         l.appendChild(home);
         l.appendChild(mbButton("", "Friends", "friends"));
-        l.appendChild(mbButton("", "Servers", "servers"));
         l.appendChild(mbButton("", "View", "view"));
         l.appendChild(mbButton("", "Window", "window"));
+        // Servers you pinned (right-click a server > Pin to menu bar), as small icons.
+        mb.pins = mbEl("div", "idmb-pins");
+        l.appendChild(mb.pins);
+        mb.pinSig = "";
         var search = mbButton("idmb-ic", mbSvg("search"), null); search.title = "Search (Ctrl K)";
         search.addEventListener("click", function () { mbClose(); mbKey("k"); });
         var inbox = mbButton("idmb-ic", mbSvg("inbox"), null); inbox.title = "Inbox";
@@ -1641,6 +1639,84 @@
         var br = bar.getBoundingClientRect();
         mb.root.style.right = (first ? Math.max(0, Math.round(br.right - first)) : 0) + "px";
     }
+    var MB_MAX_PINS = 10;
+    function mbPins() { var p = store.all().menuBarPins; return Array.isArray(p) ? p.filter(function (x) { return /^\d{15,21}$/.test(String(x)); }).map(String) : []; }
+    function mbSetPin(id, on) {
+        var pins = mbPins().filter(function (x) { return x !== id; });
+        if (on) pins.push(id);
+        store.set("menuBarPins", pins.slice(-MB_MAX_PINS));
+        mb.pinSig = "";
+        mbRenderPins();
+    }
+    function mbRenderPins() {
+        if (!mb.pins) return;
+        var guilds = findStore("GuildStore"), reads = findStore("GuildReadStateStore"), sel = findStore("SelectedGuildStore");
+        var current = null;
+        try { current = sel && sel.getGuildId ? sel.getGuildId() : null; } catch (_) {}
+        var list = mbPins().map(function (id) {
+            var g = null, mentions = 0;
+            try { g = guilds && guilds.getGuild ? guilds.getGuild(id) : null; } catch (_) {}
+            if (!g) return null;
+            try { mentions = (reads && reads.getMentionCount && reads.getMentionCount(id)) || 0; } catch (_) {}
+            return { id: id, name: g.name || "Server", icon: guildIconURL(g), mentions: mentions, sel: String(current) === id };
+        }).filter(Boolean);
+        var sig = JSON.stringify(list);
+        if (sig === mb.pinSig) return;
+        mb.pinSig = sig;
+        mb.pins.textContent = "";
+        list.forEach(function (g) {
+            var b = mbButton("idmb-pin", g.icon ? (function () { var im = mbEl("img"); im.src = g.icon; im.alt = ""; return im; })() : mbEl("span", "idmb-pi", initialsOf(g.name)), null);
+            b.title = g.name;
+            if (g.sel) b.setAttribute("data-sel", "");
+            if (g.mentions > 0) b.appendChild(mbEl("i"));
+            b.addEventListener("click", function () { mbClose(); openGuild(g.id); });
+            b.addEventListener("contextmenu", function (e) {
+                e.preventDefault(); e.stopPropagation();
+                mbShowItems(b, [
+                    { label: "Open " + g.name, run: function () { openGuild(g.id); } },
+                    "-",
+                    { label: "Unpin from menu bar", run: function () { mbSetPin(g.id, false); } }
+                ], "pin-" + g.id);
+            });
+            mb.pins.appendChild(b);
+        });
+    }
+    // Discord's right-click menu for a server gets "Pin to menu bar" (built from one of Discord's
+    // own menu items, so it looks the same).
+    function mbGuildContext(e) {
+        var nav = e.target && e.target.closest ? e.target.closest('[data-list-item-id^="guildsnav___"]') : null;
+        var m = nav && /^guildsnav___(\d{15,21})$/.exec(nav.getAttribute("data-list-item-id") || "");
+        if (!m) return;
+        var id = m[1], tries = 0;
+        var look = function () {
+            var menu = document.getElementById("guild-context");
+            if (menu) { mbInjectPin(menu, id); return; }
+            if (++tries < 30) setTimeout(look, 30);
+        };
+        setTimeout(look, 0);
+    }
+    function mbInjectPin(menu, id) {
+        if (menu.querySelector("#guild-context-idiscord-pin")) return;
+        var items = menu.querySelectorAll('[role="menuitem"]'), tpl = null;
+        for (var i = 0; i < items.length; i++) { if (!items[i].hasAttribute("aria-haspopup") && !items[i].querySelector("svg,img,input")) { tpl = items[i]; break; } }
+        if (!tpl) tpl = items[0];
+        if (!tpl) return;
+        var item = tpl.cloneNode(true);
+        item.id = "guild-context-idiscord-pin";
+        item.removeAttribute("aria-disabled");
+        item.setAttribute("tabindex", "-1");
+        Array.prototype.forEach.call(item.querySelectorAll("svg,img,[class*='iconContainer'],[class*='hint']"), function (x) { x.remove(); });
+        var label = item.querySelector('[class*="label"]') || item;
+        var pinned = mbPins().indexOf(id) !== -1;
+        label.textContent = pinned ? "Unpin from menu bar" : "Pin to menu bar";
+        item.addEventListener("click", function (ev) {
+            ev.preventDefault(); ev.stopPropagation();
+            mbSetPin(id, !pinned);
+            try { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true })); } catch (_) {}
+        }, true);
+        var group = tpl.parentElement;
+        group.insertBefore(item, tpl.nextSibling);
+    }
     function mbTick() {
         if (!mb.on) return;
         var bar = findTitleBar();
@@ -1654,6 +1730,7 @@
         if (mb.root.parentNode !== bar) bar.insertBefore(mb.root, bar.firstChild);
         mbHideBar(bar);
         mbClock();
+        mbRenderPins();
     }
     function mbUnhide(bar) {
         var hidden = (bar || document).querySelectorAll("[data-idiscord-mb-hidden]");
@@ -1668,6 +1745,7 @@
         mb.esc = function (e) { if (e.key === "Escape" && mb.open) { mbClose(); e.stopPropagation(); } };
         document.addEventListener("mousedown", mb.away, true);
         document.addEventListener("keydown", mb.esc, true);
+        document.addEventListener("contextmenu", mbGuildContext, true);
         window.addEventListener("blur", mbClose);
         mb.timer = setInterval(function () { try { mbTick(); } catch (e) { fail("menu bar", e); } }, 1000);
         mbTick();
@@ -1680,6 +1758,7 @@
         mbClose();
         document.removeEventListener("mousedown", mb.away, true);
         document.removeEventListener("keydown", mb.esc, true);
+        document.removeEventListener("contextmenu", mbGuildContext, true);
         window.removeEventListener("blur", mbClose);
         if (mb.root) mb.root.remove();
         if (mb.bar) { mb.bar.removeAttribute("data-idiscord-menubar"); mbUnhide(mb.bar); }
@@ -3629,7 +3708,7 @@
                 h(Heading, null, "Notch"),
                 h(Group, null, h(Row, {
                     title: "Mac menu bar",
-                    description: "Discord's title bar works like the macOS menu bar: the iDiscord menu under the logo, Home, Friends, Servers, View and Window menus, and a clock.",
+                    description: "Discord's title bar works like the macOS menu bar: the iDiscord menu under the logo, Home, Friends, View and Window menus, and a clock. Right-click a server and choose Pin to menu bar to keep it up there.",
                     control: h(Toggle, { checked: settings.menuBar, onChange: function (v) { update("menuBar", v); } })
                 })),
                 h(Group, null, h(Row, {
