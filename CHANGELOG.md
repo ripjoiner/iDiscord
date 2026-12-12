@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.12
+- The account panel and the message box now end on the same line, with the same small gap under each, on every page. Before, the message box sat almost on the window's bottom edge while the panel floated higher.
+- In a normal window, the notch is a thin pill under the menu bar while it has nothing to show, instead of a black patch in the chat header. It grows when someone types, messages you, or something's live, and on hover.
+
 ## 0.9.11
 - Menu bar: macOS window buttons on the left (red close, yellow minimize, green zoom), with the symbols centered and shown while the pointer is over them. Discord's own buttons are hidden; the new ones press them. On a Mac, the system's own buttons are kept.
 

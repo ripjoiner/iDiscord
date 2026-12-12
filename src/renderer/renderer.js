@@ -554,6 +554,10 @@
         '#idiscord-notch[data-mode="live"] .idn-shape{width:300px}',
         // In a normal window: just below Discord's title bar (which stays draggable).
         '#idiscord-notch[data-window="windowed"]{top:var(--idn-top,0px)}',
+        // In a window with nothing to show: a thin pill under the bar; full size on hover.
+        '#idiscord-notch[data-window="windowed"][data-mode="rest"] .idn-shape{width:120px;height:5px;border-radius:0 0 5px 5px;opacity:.7}',
+        '#idiscord-notch[data-window="windowed"][data-mode="rest"] .idn-shape::before,#idiscord-notch[data-window="windowed"][data-mode="rest"] .idn-shape::after{display:none}',
+        '#idiscord-notch[data-window="windowed"][data-mode="rest"] .idn-shape:hover{width:186px;height:32px;border-radius:0 0 12px 12px;opacity:1}',
         '#idiscord-notch[data-mode="peek"] .idn-shape{width:440px;height:64px;border-radius:0 0 24px 24px;box-shadow:0 10px 28px rgba(0,0,0,.35)}',
         '#idiscord-notch[data-mode="open"] .idn-shape{width:480px;border-radius:0 0 28px 28px;cursor:default;box-shadow:0 18px 50px rgba(0,0,0,.5)}',
         '.idn-part{position:absolute;left:0;right:0;top:0;opacity:0;pointer-events:none;transition:opacity .18s}',
@@ -1800,22 +1804,34 @@
     // under the panel (the list above it grows to fill), rather than shifting the panel visually,
     // which left an empty dark patch where it had been.
     var panelAlign = { timer: 0 };
+    // One bottom line for the account panel and the message box: a small, even gap above the
+    // bottom of the chat pane (the same on every page, so the panel doesn't jump between pages).
+    // Both are moved by changing the space under them, so nothing is left uncovered.
     function alignPanel() {
         var root = document.documentElement;
         var panel = document.querySelector(':is([class^="panels_"],[class*=" panels_"])');
-        if (!panel) return;
-        if (!root.hasAttribute("data-idiscord-theme")) { if (panel.style.marginBottom) panel.style.removeProperty("margin-bottom"); return; }
-        var boxes = document.querySelectorAll(':is([class^="page_"],[class*=" page_"]) :is([class^="channelTextArea_"],[class*=" channelTextArea_"])');
-        if (!boxes.length) return;                                   // no message box on this page (e.g. Friends): keep as is
-        var box = boxes[boxes.length - 1];
-        var pr = panel.getBoundingClientRect(), br = box.getBoundingClientRect();
-        if (!pr.height || !br.height) return;
-        var diff = Math.round(br.bottom - pr.bottom);                // > 0: the panel sits higher than the box
-        if (!diff) return;
-        var cur = parseFloat(getComputedStyle(panel).marginBottom) || 0;
-        var next = cur - diff;
-        if (next < 0 || next > 60) return;                           // not the layout we know; leave it alone
-        panel.style.setProperty("margin-bottom", next + "px", "important");
+        var form = null, boxes = document.querySelectorAll(':is([class^="page_"],[class*=" page_"]) :is([class^="channelTextArea_"],[class*=" channelTextArea_"])');
+        var box = boxes.length ? boxes[boxes.length - 1] : null;
+        if (box) form = box.closest("form") || box.parentElement;
+        if (!root.hasAttribute("data-idiscord-theme")) {
+            if (panel && panel.style.marginBottom) panel.style.removeProperty("margin-bottom");
+            if (form && form.style.paddingBottom) form.style.removeProperty("padding-bottom");
+            return;
+        }
+        var pane = document.querySelector(':is([class^="base_"],[class*=" base_"]) > :is([class^="content_"],[class*=" content_"]) > :is([class^="page_"],[class*=" page_"])');
+        if (!pane) return;
+        var gap = parseFloat(getComputedStyle(root).getPropertyValue("--ig-gap")) || 8;
+        var target = Math.round(pane.getBoundingClientRect().bottom - gap * 1.5);
+        var move = function (el, prop, bottom) {
+            var diff = Math.round(target - bottom);               // > 0: needs to go lower
+            if (!diff) return;
+            var cur = parseFloat(getComputedStyle(el)[prop === "margin-bottom" ? "marginBottom" : "paddingBottom"]) || 0;
+            var next = cur - diff;
+            if (next < 0 || next > 80) return;                    // not the layout we know; leave it alone
+            el.style.setProperty(prop, next + "px", "important");
+        };
+        if (panel) { var pr = panel.getBoundingClientRect(); if (pr.height) move(panel, "margin-bottom", pr.bottom); }
+        if (box && form) { var br = box.getBoundingClientRect(); if (br.height) move(form, "padding-bottom", br.bottom); }
     }
     function startPanelAlign() {
         if (panelAlign.timer || typeof window === "undefined") return;
