@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.8
+- The account panel (name, mute, deafen, settings) lines up with the message box again. It's lowered by shrinking the space under it, so there's no dark patch in the corner this time.
+- In a normal window the notch now hangs just below Discord's title bar, so the bar stays free to drag.
+
 ## 0.9.7
 - Full screen is no longer forced: Discord opens as a normal window unless you turn on Appearance > Open in full screen. F11 still switches.
 - The notch now shows in a normal window too, sitting in Discord's title bar at the bar's height; the title it covers is hidden.

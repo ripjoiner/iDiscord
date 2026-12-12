@@ -1,4 +1,4 @@
-## Notch everywhere, full screen optional
+## Panel and notch
 
-- Discord now opens as a normal window. To open in full screen again, turn on Appearance > Open in full screen. F11 still switches any time.
-- The notch now shows in a normal window too. It sits in Discord's title bar, at the same height as the bar.
+- The account panel (name, mute, deafen, settings) lines up with the message box again, without the dark corner from before.
+- In a normal window the notch now sits just below Discord's title bar, so you can still drag the window by the bar.

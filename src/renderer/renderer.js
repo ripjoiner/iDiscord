@@ -550,10 +550,8 @@
         '.idn-shape::after{right:-10px;background:radial-gradient(circle at 100% 100%,transparent 9.5px,#000 10px)}',
         '.idn-clip{position:absolute;inset:0;overflow:hidden;border-radius:inherit}',
         '#idiscord-notch[data-mode="live"] .idn-shape{width:300px}',
-        // In a normal window: as tall as Discord's title bar.
-        '#idiscord-notch[data-window="windowed"][data-mode="rest"] .idn-shape,#idiscord-notch[data-window="windowed"][data-mode="live"] .idn-shape{height:var(--idn-h,32px)}',
-        '#idiscord-notch[data-window="windowed"] .idn-live{height:var(--idn-h,32px)}',
-        '[data-idiscord-under-notch]{visibility:hidden!important}',
+        // In a normal window: just below Discord's title bar (which stays draggable).
+        '#idiscord-notch[data-window="windowed"]{top:var(--idn-top,0px)}',
         '#idiscord-notch[data-mode="peek"] .idn-shape{width:440px;height:64px;border-radius:0 0 24px 24px;box-shadow:0 10px 28px rgba(0,0,0,.35)}',
         '#idiscord-notch[data-mode="open"] .idn-shape{width:480px;border-radius:0 0 28px 28px;cursor:default;box-shadow:0 18px 50px rgba(0,0,0,.5)}',
         '.idn-part{position:absolute;left:0;right:0;top:0;opacity:0;pointer-events:none;transition:opacity .18s}',
@@ -1174,37 +1172,21 @@
         } catch (e) { fail("notch", e); }
     }
 
-    // In a normal window the notch sits in Discord's title bar, the same height as the bar, and the
-    // title text it covers is hidden. In full screen the bar is hidden, so neither applies.
+    // In a normal window the notch hangs just below Discord's title bar, so the bar stays free to
+    // drag. In full screen the bar is hidden and the notch is at the very top.
     var notchFitT = null;
     if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("resize", function () {
         clearTimeout(notchFitT); notchFitT = setTimeout(function () { try { notchFit(); } catch (_) {} }, 150);
     });
     function notchFit() {
-        var marked = document.querySelectorAll("[data-idiscord-under-notch]");
-        for (var i = 0; i < marked.length; i++) marked[i].removeAttribute("data-idiscord-under-notch");
         if (!notch.on || !notch.root) return;
         var full = isFullScreen();
         notch.root.setAttribute("data-window", full ? "full" : "windowed");
-        if (full) { notch.root.style.removeProperty("--idn-h"); return; }
+        if (full) { notch.root.style.removeProperty("--idn-top"); return; }
         var bar = findTitleBar();
-        if (!bar) { notch.root.style.removeProperty("--idn-h"); return; }
-        var br = bar.getBoundingClientRect();
-        var h = Math.max(24, Math.min(36, Math.round(br.height) || 32));
-        notch.root.style.setProperty("--idn-h", h + "px");
-        // What the notch (rest size) covers: Discord's centered title.
-        var cx = window.innerWidth / 2, half = 93 + 12;
-        var walk = function (el, depth) {
-            for (var k = el.firstElementChild; k; k = k.nextElementSibling) {
-                var r = k.getBoundingClientRect();
-                if (!r.width || !r.height) continue;
-                if (r.right < cx - half || r.left > cx + half) continue;          // not under the notch
-                if (r.width < window.innerWidth * 0.6) {
-                    if (!k.querySelector('[aria-label="Minimize"],[aria-label="Minimise"],[aria-label="Maximize"],[aria-label="Maximise"],[aria-label="Close"]')) k.setAttribute("data-idiscord-under-notch", "");
-                } else if (depth < 3) walk(k, depth + 1);                          // a wide wrapper: look inside
-            }
-        };
-        walk(bar, 0);
+        var br = bar ? bar.getBoundingClientRect() : null;
+        var top = br && br.height ? Math.max(0, Math.min(60, Math.round(br.bottom))) : 0;
+        notch.root.style.setProperty("--idn-top", top + "px");
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1421,6 +1403,38 @@
             root.removeAttribute("data-idiscord-startup-out");
             startup = { el: null };
         }, 1100);
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Account panel alignment
+    // ---------------------------------------------------------------------------------------
+    // In Discord the account panel's bottom lines up with the message box's. The Glass themes add
+    // spacing around both, so measure them and lower the panel to match. This changes the space
+    // under the panel (the list above it grows to fill), rather than shifting the panel visually,
+    // which left an empty dark patch where it had been.
+    var panelAlign = { timer: 0 };
+    function alignPanel() {
+        var root = document.documentElement;
+        var panel = document.querySelector(':is([class^="panels_"],[class*=" panels_"])');
+        if (!panel) return;
+        if (!root.hasAttribute("data-idiscord-theme")) { if (panel.style.marginBottom) panel.style.removeProperty("margin-bottom"); return; }
+        var boxes = document.querySelectorAll(':is([class^="page_"],[class*=" page_"]) :is([class^="channelTextArea_"],[class*=" channelTextArea_"])');
+        if (!boxes.length) return;                                   // no message box on this page (e.g. Friends): keep as is
+        var box = boxes[boxes.length - 1];
+        var pr = panel.getBoundingClientRect(), br = box.getBoundingClientRect();
+        if (!pr.height || !br.height) return;
+        var diff = Math.round(br.bottom - pr.bottom);                // > 0: the panel sits higher than the box
+        if (!diff) return;
+        var cur = parseFloat(getComputedStyle(panel).marginBottom) || 0;
+        var next = cur - diff;
+        if (next < 0 || next > 60) return;                           // not the layout we know; leave it alone
+        panel.style.setProperty("margin-bottom", next + "px", "important");
+    }
+    function startPanelAlign() {
+        if (panelAlign.timer || typeof window === "undefined") return;
+        panelAlign.timer = setInterval(function () { try { alignPanel(); } catch (_) {} }, 1000);
+        if (panelAlign.timer.unref) panelAlign.timer.unref();
+        window.addEventListener("resize", function () { setTimeout(function () { try { alignPanel(); } catch (_) {} }, 80); });
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1655,6 +1669,7 @@
             var s = store.all();
             applyPerformance(s);
             applyNotch(s);
+            try { startPanelAlign(); } catch (_) {}
             try { startFullScreenBar(); fsUpdate(); } catch (e) { fail("fullScreenBar", e); }
             var level = perfLevel();
             var theme = null;
