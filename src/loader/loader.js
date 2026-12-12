@@ -222,6 +222,10 @@ try {
                 }
             } catch (_) {}
         });
+        ipcMain.on("idiscord:quit", () => {
+            log("quitting Discord from the menu bar");
+            app.quit();
+        });
         ipcMain.on("idiscord:relaunch", () => {
             log("restarting Discord after an update");
             app.relaunch();

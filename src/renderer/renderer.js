@@ -91,6 +91,7 @@
         refraction: true,
         reduceTransparency: false,
         notch: true,                 // MacBook-style notch with quick DMs (full screen and windowed)
+        menuBar: true,               // Discord's title bar as a macOS-style menu bar
         startupScreen: true,         // a Mac-style lock screen each time Discord starts
         smoothStartup: true,         // without the lock screen: Discord fades in once it's drawn
         fullScreen: false,           // open Discord in full screen (F11 switches); off unless you turn it on
@@ -1406,6 +1407,291 @@
     }
 
     // ---------------------------------------------------------------------------------------
+    // Mac menu bar
+    // ---------------------------------------------------------------------------------------
+    // Discord's title bar becomes a macOS-style menu bar: the iDiscord logo where the Apple logo
+    // is (iDiscord's menu), "Discord" in bold, then Home, Friends, Servers, View and Window menus.
+    // On the right: search, inbox, help and a clock. Discord's own window buttons stay as they are,
+    // and the empty parts of the bar still drag the window.
+    var MB_LOGO = "data:image/png;base64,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";
+    var MB_ICON = {
+        search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>',
+        inbox: '<path d="M4 13h4l1.5 3h5L16 13h4"/><path d="M5.5 5h13L20 13v6H4v-6z"/>',
+        help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14"/><circle cx="12" cy="17" r=".6" fill="currentColor"/>'
+    };
+    var MB_CSS = [
+        '[data-idiscord-menubar]{position:relative!important;background:rgba(20,18,28,.42)!important;-webkit-backdrop-filter:blur(30px) saturate(1.6);backdrop-filter:blur(30px) saturate(1.6);box-shadow:inset 0 -1px 0 rgba(255,255,255,.07)!important}',
+        'html.theme-light [data-idiscord-menubar]{background:rgba(255,255,255,.55)!important;box-shadow:inset 0 -1px 0 rgba(0,0,0,.08)!important}',
+        '[data-idiscord-mb-hidden]{visibility:hidden!important}',
+        '#idiscord-menubar{position:absolute;left:0;top:0;bottom:0;display:flex;align-items:center;justify-content:space-between;padding-left:8px;z-index:2;font:500 13px/1 var(--font-primary,system-ui);color:#ececf1;-webkit-app-region:drag;user-select:none;letter-spacing:.1px}',
+        'html.theme-light #idiscord-menubar{color:#1b1b1f}',
+        '.idmb-l,.idmb-r{display:flex;align-items:center;gap:1px;height:100%}',
+        '.idmb-b{-webkit-app-region:no-drag;height:calc(100% - 6px);min-height:20px;padding:0 9px;border-radius:6px;display:flex;align-items:center;gap:6px;cursor:default;background:none;border:0;color:inherit;font:inherit;white-space:nowrap}',
+        '.idmb-b:hover,.idmb-b[data-open]{background:rgba(255,255,255,.14)}',
+        'html.theme-light .idmb-b:hover,html.theme-light .idmb-b[data-open]{background:rgba(0,0,0,.08)}',
+        '.idmb-logo{padding:0 7px}.idmb-logo img{width:16px;height:16px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}',
+        '.idmb-app{font-weight:700}',
+        '.idmb-ic{padding:0 6px}.idmb-ic svg{width:15px;height:15px}',
+        '.idmb-clock{padding:0 12px 0 8px;font-variant-numeric:tabular-nums;-webkit-app-region:drag}',
+        '#idiscord-mb-menu{position:fixed;z-index:1006;min-width:220px;max-width:320px;max-height:70vh;overflow:auto;padding:5px;border-radius:10px;background:rgba(32,30,42,.74);-webkit-backdrop-filter:blur(30px) saturate(1.8);backdrop-filter:blur(30px) saturate(1.8);box-shadow:0 14px 40px rgba(0,0,0,.5),inset 0 0 0 1px rgba(255,255,255,.1);font:500 13px/1.2 var(--font-primary,system-ui);color:#ececf1}',
+        'html.theme-light #idiscord-mb-menu{background:rgba(246,246,250,.82);color:#1b1b1f;box-shadow:0 14px 40px rgba(0,0,0,.18),inset 0 0 0 1px rgba(0,0,0,.08)}',
+        '.idmb-mi{display:flex;align-items:center;gap:8px;padding:5px 10px;border-radius:6px;cursor:default;white-space:nowrap}',
+        '.idmb-mi:hover{background:#2f6fea;color:#fff}.idmb-mi:hover .idmb-k{color:#dfe8ff}',
+        '.idmb-mi[data-off]{opacity:.45;pointer-events:none}',
+        '.idmb-k{margin-left:auto;padding-left:18px;color:#8f92a0}',
+        '.idmb-mi img,.idmb-av{width:18px;height:18px;border-radius:50%;flex:none;object-fit:cover;background:#4a4a58;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:#fff}',
+        '.idmb-mi .idmb-sq{border-radius:6px}',
+        '.idmb-n{overflow:hidden;text-overflow:ellipsis}',
+        '.idmb-dot{width:7px;height:7px;border-radius:50%;background:#f23f43;margin-left:auto;flex:none}',
+        '.idmb-sep{height:1px;background:rgba(255,255,255,.1);margin:5px 8px}',
+        'html.theme-light .idmb-sep{background:rgba(0,0,0,.1)}',
+        '.idmb-h{padding:6px 10px 3px;font-size:11px;color:#8f92a0}'
+    ].join("\n");
+
+    var mb = { on: false, root: null, bar: null, open: null, timer: 0 };
+    function mbEl(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+    function mbSvg(name) {
+        var wrap = document.createElement("span");
+        wrap.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + MB_ICON[name] + '</svg>';
+        return wrap.firstChild;
+    }
+    function mbKey(key, extra) {
+        var o = Object.assign({ key: key, code: "Key" + key.toUpperCase(), keyCode: key.toUpperCase().charCodeAt(0), which: key.toUpperCase().charCodeAt(0), ctrlKey: true, bubbles: true, cancelable: true }, extra || {});
+        try { (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", o)); } catch (_) {}
+    }
+    function mbClickLabel(labels) {
+        for (var i = 0; i < labels.length; i++) {
+            var b = document.querySelector('[aria-label="' + labels[i] + '"]');
+            if (b) { b.click(); return true; }
+        }
+        return false;
+    }
+    // Discord's settings, opened on one of iDiscord's pages (by its sidebar title).
+    function mbOpenSettings(page) {
+        if (!mbClickLabel(["User Settings", "User settings"])) return;
+        if (!page) return;
+        var tries = 0;
+        var t = setInterval(function () {
+            tries++;
+            var items = document.querySelectorAll('[role="tab"],[role="listitem"],[data-list-item-id],[class*="item_"]');
+            for (var i = 0; i < items.length; i++) {
+                if ((items[i].textContent || "").trim() === page && items[i].getBoundingClientRect().width) { items[i].click(); clearInterval(t); return; }
+            }
+            if (tries > 30) clearInterval(t);
+        }, 80);
+    }
+    function mbZoom(step) { try { if (native && native.zoom) native.zoom(step); } catch (_) {} }
+
+    function mbMenus() {
+        var s = store.all();
+        return {
+            logo: function () {
+                return [
+                    { label: NAME + " settings", run: function () { mbOpenSettings(NAME); } },
+                    { label: "Check for updates", run: function () { try { checkForUpdates(false); } catch (_) {} mbOpenSettings(NAME); } },
+                    "-",
+                    { label: "Appearance", run: function () { mbOpenSettings("Appearance"); } },
+                    { label: "Plugins", run: function () { mbOpenSettings("Plugins"); } },
+                    "-",
+                    { label: "Restart Discord", off: !(native && native.relaunch), run: function () { native.relaunch(); } },
+                    { label: "Quit Discord", off: !(native && native.quit), run: function () { native.quit(); } }
+                ];
+            },
+            app: function () {
+                return [
+                    { label: "Discord settings", run: function () { mbOpenSettings(null); } },
+                    { label: "Keyboard shortcuts", key: "Ctrl /", run: function () { mbKey("/"); } },
+                    "-",
+                    { label: "Hide Discord", run: function () { mbClickLabel(["Minimize", "Minimise"]); } }
+                ];
+            },
+            friends: function () {
+                var out = [{ label: "All friends", run: function () { navigatePath("/channels/@me"); } }];
+                var dms = [];
+                try { dms = notchDMs(10); } catch (_) {}
+                if (dms.length) {
+                    out.push("-", { head: "Direct messages" });
+                    dms.forEach(function (d) {
+                        out.push({ label: d.name, image: d.avatar, round: true, dot: d.mentions > 0 || d.unread, run: function () { navigatePath("/channels/@me/" + d.id); } });
+                    });
+                }
+                return out;
+            },
+            servers: function () {
+                var out = [], model = null;
+                try { model = guildModel(); } catch (_) {}
+                var add = function (g) { out.push({ label: g.name, image: g.icon, round: false, dot: g.mentions > 0, run: function () { openGuild(g.id); } }); };
+                ((model && model.items) || []).forEach(function (it) {
+                    if (it.type === "folder") { out.push({ head: it.name }); it.guilds.forEach(add); out.push("-"); }
+                    else add(it);
+                });
+                if (out[out.length - 1] === "-") out.pop();
+                if (!out.length) out.push({ label: "No servers", off: true });
+                return out;
+            },
+            view: function () {
+                return [
+                    { label: "Zoom in", key: "Ctrl +", run: function () { mbZoom(1); } },
+                    { label: "Zoom out", key: "Ctrl -", run: function () { mbZoom(-1); } },
+                    { label: "Actual size", key: "Ctrl 0", run: function () { mbZoom(0); } },
+                    "-",
+                    { label: (isFullScreen() ? "Exit" : "Enter") + " full screen", key: "F11", run: function () { try { native.setFullScreen(!isFullScreen()); } catch (_) {} } },
+                    { label: (s.notch ? "Hide" : "Show") + " the notch", run: function () { store.set("notch", !s.notch); } }
+                ];
+            },
+            window: function () {
+                return [
+                    { label: "Minimize", run: function () { mbClickLabel(["Minimize", "Minimise"]); } },
+                    { label: "Zoom", run: function () { mbClickLabel(["Maximize", "Maximise", "Restore"]); } },
+                    { label: (isFullScreen() ? "Exit" : "Enter") + " full screen", key: "F11", run: function () { try { native.setFullScreen(!isFullScreen()); } catch (_) {} } }
+                ];
+            }
+        };
+    }
+
+    function mbClose() {
+        if (!mb.open) return;
+        if (mb.open.btn) mb.open.btn.removeAttribute("data-open");
+        if (mb.open.menu) mb.open.menu.remove();
+        mb.open = null;
+    }
+    function mbShow(name, btn) {
+        mbClose();
+        var items = mbMenus()[name]();
+        var menu = mbEl("div"); menu.id = "idiscord-mb-menu"; menu.setAttribute("role", "menu");
+        items.forEach(function (it) {
+            if (it === "-") { menu.appendChild(mbEl("div", "idmb-sep")); return; }
+            if (it.head) { menu.appendChild(mbEl("div", "idmb-h", it.head)); return; }
+            var row = mbEl("div", "idmb-mi"); row.setAttribute("role", "menuitem");
+            if (it.off) row.setAttribute("data-off", "");
+            if (it.image !== undefined) {
+                if (it.image) { var img = mbEl("img", it.round ? "" : "idmb-sq"); img.src = it.image; img.alt = ""; row.appendChild(img); }
+                else row.appendChild(mbEl("span", "idmb-av" + (it.round ? "" : " idmb-sq"), initialsOf(it.label)));
+            }
+            row.appendChild(mbEl("span", "idmb-n", it.label));
+            if (it.dot) row.appendChild(mbEl("span", "idmb-dot"));
+            else if (it.key) row.appendChild(mbEl("span", "idmb-k", it.key));
+            row.addEventListener("click", function (e) { e.stopPropagation(); mbClose(); try { it.run && it.run(); } catch (err) { fail("menu bar", err); } });
+            menu.appendChild(row);
+        });
+        document.body.appendChild(menu);
+        var r = btn.getBoundingClientRect();
+        menu.style.left = Math.max(4, Math.min(r.left, window.innerWidth - menu.offsetWidth - 4)) + "px";
+        menu.style.top = Math.round(r.bottom + 2) + "px";
+        btn.setAttribute("data-open", "");
+        mb.open = { name: name, btn: btn, menu: menu };
+    }
+    function mbButton(cls, content, name) {
+        var b = mbEl("button", "idmb-b " + cls);
+        b.type = "button";
+        if (typeof content === "string") b.textContent = content; else b.appendChild(content);
+        if (name) {
+            b.addEventListener("mousedown", function (e) { e.preventDefault(); e.stopPropagation(); if (mb.open && mb.open.name === name) mbClose(); else mbShow(name, b); });
+            b.addEventListener("mouseenter", function () { if (mb.open && mb.open.name !== name) mbShow(name, b); });
+        }
+        return b;
+    }
+    function mbClock() {
+        if (!mb.clock) return;
+        var d = new Date();
+        var day = d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }).replace(/,/g, "");
+        var time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+        var text = day + " " + time;
+        if (mb.clock.textContent !== text) mb.clock.textContent = text;
+    }
+    function mbBuild() {
+        var root = mbEl("div"); root.id = "idiscord-menubar";
+        var l = mbEl("div", "idmb-l"), r = mbEl("div", "idmb-r");
+        var img = mbEl("img"); img.src = MB_LOGO; img.alt = NAME;
+        l.appendChild(mbButton("idmb-logo", img, "logo"));
+        l.appendChild(mbButton("idmb-app", "Discord", "app"));
+        var home = mbButton("", "Home", null);
+        home.addEventListener("click", function () { mbClose(); navigatePath("/channels/@me"); });
+        l.appendChild(home);
+        l.appendChild(mbButton("", "Friends", "friends"));
+        l.appendChild(mbButton("", "Servers", "servers"));
+        l.appendChild(mbButton("", "View", "view"));
+        l.appendChild(mbButton("", "Window", "window"));
+        var search = mbButton("idmb-ic", mbSvg("search"), null); search.title = "Search (Ctrl K)";
+        search.addEventListener("click", function () { mbClose(); mbKey("k"); });
+        var inbox = mbButton("idmb-ic", mbSvg("inbox"), null); inbox.title = "Inbox";
+        inbox.addEventListener("click", function () { mbClose(); mbClickLabel(["Inbox"]); });
+        var help = mbButton("idmb-ic", mbSvg("help"), null); help.title = "Help";
+        help.addEventListener("click", function () { mbClose(); if (!mbClickLabel(["Help"])) { try { window.open("https://support.discord.com", "_blank"); } catch (_) {} } });
+        mb.clock = mbEl("span", "idmb-clock");
+        r.appendChild(search); r.appendChild(inbox); r.appendChild(help); r.appendChild(mb.clock);
+        root.appendChild(l); root.appendChild(r);
+        return root;
+    }
+    // Keep everything in Discord's bar hidden except its window buttons (and what holds them).
+    var MB_CONTROLS = '[aria-label="Minimize"],[aria-label="Minimise"],[aria-label="Maximize"],[aria-label="Maximise"],[aria-label="Restore"],[aria-label="Close"]';
+    function mbHideBar(bar) {
+        var walk = function (el) {
+            for (var k = el.firstElementChild; k; k = k.nextElementSibling) {
+                if (k.id === "idiscord-menubar") continue;
+                if (k.matches(MB_CONTROLS)) { k.removeAttribute("data-idiscord-mb-hidden"); continue; }
+                if (k.querySelector(MB_CONTROLS)) { k.removeAttribute("data-idiscord-mb-hidden"); walk(k); continue; }
+                k.setAttribute("data-idiscord-mb-hidden", "");
+            }
+        };
+        walk(bar);
+        // Our bar stops where Discord's window buttons start.
+        var first = null, ctl = bar.querySelectorAll(MB_CONTROLS);
+        for (var i = 0; i < ctl.length; i++) { var cr = ctl[i].getBoundingClientRect(); if (cr.width && (!first || cr.left < first)) first = cr.left; }
+        var br = bar.getBoundingClientRect();
+        mb.root.style.right = (first ? Math.max(0, Math.round(br.right - first)) : 0) + "px";
+    }
+    function mbTick() {
+        if (!mb.on) return;
+        var bar = findTitleBar();
+        if (bar !== mb.bar) {
+            if (mb.bar) { mb.bar.removeAttribute("data-idiscord-menubar"); mbUnhide(mb.bar); }
+            mb.bar = bar;
+        }
+        if (!bar) { if (mb.root) mb.root.remove(); return; }
+        bar.setAttribute("data-idiscord-menubar", "");
+        if (!mb.root) mb.root = mbBuild();
+        if (mb.root.parentNode !== bar) bar.insertBefore(mb.root, bar.firstChild);
+        mbHideBar(bar);
+        mbClock();
+    }
+    function mbUnhide(bar) {
+        var hidden = (bar || document).querySelectorAll("[data-idiscord-mb-hidden]");
+        for (var i = 0; i < hidden.length; i++) hidden[i].removeAttribute("data-idiscord-mb-hidden");
+    }
+    function startMenuBar() {
+        if (mb.on || typeof document === "undefined" || !document.head) return;
+        mb.on = true;
+        mb.style = document.createElement("style"); mb.style.id = "idiscord-menubar-style"; mb.style.textContent = MB_CSS;
+        document.head.appendChild(mb.style);
+        mb.away = function (e) { if (mb.open && !mb.open.menu.contains(e.target) && !mb.open.btn.contains(e.target)) mbClose(); };
+        mb.esc = function (e) { if (e.key === "Escape" && mb.open) { mbClose(); e.stopPropagation(); } };
+        document.addEventListener("mousedown", mb.away, true);
+        document.addEventListener("keydown", mb.esc, true);
+        window.addEventListener("blur", mbClose);
+        mb.timer = setInterval(function () { try { mbTick(); } catch (e) { fail("menu bar", e); } }, 1000);
+        mbTick();
+        try { notchFit(); } catch (_) {}
+    }
+    function stopMenuBar() {
+        if (!mb.on) return;
+        mb.on = false;
+        clearInterval(mb.timer);
+        mbClose();
+        document.removeEventListener("mousedown", mb.away, true);
+        document.removeEventListener("keydown", mb.esc, true);
+        window.removeEventListener("blur", mbClose);
+        if (mb.root) mb.root.remove();
+        if (mb.bar) { mb.bar.removeAttribute("data-idiscord-menubar"); mbUnhide(mb.bar); }
+        if (mb.style) mb.style.remove();
+        mb.root = mb.bar = mb.style = null;
+    }
+    function applyMenuBar(s) {
+        if (!ready.done) { if (!mb.queued) { mb.queued = true; whenReady(function () { applyMenuBar(store.all()); }); } return; }
+        try { if (s.enabled && s.menuBar) startMenuBar(); else stopMenuBar(); } catch (e) { fail("menu bar", e); }
+    }
+
+    // ---------------------------------------------------------------------------------------
     // Account panel alignment
     // ---------------------------------------------------------------------------------------
     // In Discord the account panel's bottom lines up with the message box's. The Glass themes add
@@ -1669,6 +1955,7 @@
             var s = store.all();
             applyPerformance(s);
             applyNotch(s);
+            applyMenuBar(s);
             try { startPanelAlign(); } catch (_) {}
             try { startFullScreenBar(); fsUpdate(); } catch (e) { fail("fullScreenBar", e); }
             var level = perfLevel();
@@ -3340,6 +3627,11 @@
                 })),
 
                 h(Heading, null, "Notch"),
+                h(Group, null, h(Row, {
+                    title: "Mac menu bar",
+                    description: "Discord's title bar works like the macOS menu bar: the iDiscord menu under the logo, Home, Friends, Servers, View and Window menus, and a clock.",
+                    control: h(Toggle, { checked: settings.menuBar, onChange: function (v) { update("menuBar", v); } })
+                })),
                 h(Group, null, h(Row, {
                     title: "Notch",
                     description: "A notch at the top of the window, like a MacBook. It shows who's typing to you and new direct messages; click it for quick replies and servers.",

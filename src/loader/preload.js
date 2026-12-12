@@ -442,6 +442,14 @@ contextBridge.exposeInMainWorld("iDiscordNative", {
     resetData: () => resetData(),
     // Restarts Discord (used after an update). Handled by the loader in the main process.
     relaunch: () => { try { require("electron").ipcRenderer.send("idiscord:relaunch"); } catch (_) {} },
+    quit: () => { try { require("electron").ipcRenderer.send("idiscord:quit"); } catch (_) {} },
+    // Menu bar View > Zoom: one step in or out, or 0 for actual size.
+    zoom: step => {
+        try {
+            const n = Number(step) || 0;
+            webFrame.setZoomLevel(n === 0 ? 0 : Math.max(-3, Math.min(5, webFrame.getZoomLevel() + 0.5 * Math.sign(n))));
+        } catch (_) {}
+    },
     setFullScreen: on => { try { require("electron").ipcRenderer.send("idiscord:fullscreen", !!on); } catch (_) {} },
     isFullScreen: () => fullScreenState,
     // Opens iDiscord's own folder or log in Explorer. Only these two places, nothing else.

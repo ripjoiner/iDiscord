@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.9
+- Mac menu bar: Discord's title bar works like the macOS menu bar. The iDiscord logo menu (settings, updates, Appearance, Plugins, restart, quit), Discord, Home, Friends (recent DMs), Servers (all your servers), View (zoom, full screen, notch) and Window menus; search, inbox, help and a clock on the right. Frosted glass that follows light and dark themes. Turn it off in Appearance > Mac menu bar.
+
 ## 0.9.8
 - The account panel (name, mute, deafen, settings) lines up with the message box again. It's lowered by shrinking the space under it, so there's no dark patch in the corner this time.
 - In a normal window the notch now hangs just below Discord's title bar, so the bar stays free to drag.
